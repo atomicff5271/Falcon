@@ -22,6 +22,11 @@ struct AppOptions {
     std::string gameVersion = "26.4";  // the Minecraft version the bundled client is made for
     DataTablesSource tables = builtinDataTables();  // where Falcon's data tables are downloaded from (tests point it at a fake)
     std::string clientId;              // the Microsoft application (client) id; defaults to the Minecraft launcher's public one; empty: sign-in is off
+    // A local build: no Microsoft account is asked for, and the game is started as a local player (a name and the id the game gives that name
+    // without an account). The client that is bundled in the launcher must then be one built without the ownership check
+    // (-DFALCON_LAUNCHER_OFFLINE=ON), else it refuses to start. Online-mode servers still need a real account.
+    bool offline = false;
+    std::string offlineName = "Player";
     // Development and tests. `mock`: no network and no disk, the flows are acted out with delays. `mockState` (implies mock): the UI is put
     // in one frozen state, for screenshots and for working on the UI: setup, signin, waiting (device is the same), home, missing, notowned, noprofile, installing,
     // running, error.
@@ -74,6 +79,9 @@ private:
     void signInJob();
     void silentSignInJob();
     void finishSignIn(const MicrosoftTokens& tokens);
+    // Offline/local mode: the account is made up from options_.offlineName (same id the game gives that name without an account).
+    void enterOfflineHome();
+    [[nodiscard]] MinecraftAccount offlineAccount() const;
     [[nodiscard]] std::string fetchAvatar(const std::string& skinUrl);
     void launchJob();
     void mockJob(const std::string& which);

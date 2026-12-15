@@ -24,6 +24,18 @@ cmake --build --preset launcher -j 3
 
 The result is `dist-launcher\FalconLauncher.exe` (about 7 MB, statically linked). The first configure downloads the WebView2 SDK headers and loader from NuGet (`Microsoft.Web.WebView2` 1.0.4314.35, checked against a SHA-256 in `launcher/CMakeLists.txt`). The launcher builds the game first, because it embeds it.
 
+### Offline (personal) build
+
+A launcher that plays as a local player, with no Microsoft account:
+
+```
+cmake --preset release -DFALCON_BUILD_LAUNCHER=ON -DFALCON_LAUNCHER_OFFLINE=ON
+cmake --build --preset launcher -j 3
+FalconLauncher.exe --offline YourName
+```
+
+`FALCON_LAUNCHER_OFFLINE=ON` embeds the same `Falcon.exe` as `dist/` (the client without the ownership check) instead of `falcon_client_licensed`. `--offline [name]` (or `FALCON_OFFLINE=1` / `FALCON_OFFLINE_NAME=<name>`) skips the sign-in and starts the game as that name; the id is the one the game gives an offline player, so it is the same on every run. The game's files, including the unpacked `assets` folder, are still downloaded from Mojang and passed to the client with `--assets`, so nothing about local asset loading changes. Singleplayer and LAN work; online-mode servers still need a real account. Do not distribute such a build as the ordinary launcher: the ownership check is the licence check.
+
 Tests (no window, no network, a temporary folder): `build\launcher\falcon_launcher_tests.exe`. They cover the hashing and encodings, the sign-in address and the redirect it ends at, the Microsoft/Xbox/Minecraft chain against a fake server (including every Xbox error), every way the sign-in window can end, the skin-to-avatar cutting, the game-file install against a fake Mojang (including tampered downloads), the secure token store, the message API, and a whole first-run → sign-in → launch flow.
 
 `FalconLauncher.exe --selftest-signin` checks the real sign-in window without showing it and without any network: it opens it on the redirect address, checks that the window catches it and closes, then opens another and cancels it. Exit code 0 when both work.

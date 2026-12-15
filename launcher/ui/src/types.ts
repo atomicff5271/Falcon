@@ -98,7 +98,7 @@ export interface ShaderPackInfo {
 
 export interface LauncherState {
   phase: Phase;
-  app: { version: string; mock: boolean; gameVersion: string; clientBundled: boolean; gameDir: string; platform: 'windows' | 'linux' | 'macos' };
+  app: { version: string; mock: boolean; offline: boolean; gameVersion: string; clientBundled: boolean; gameDir: string; platform: 'windows' | 'linux' | 'macos' };
   setup: { steps: StepState[]; error: ErrorInfo | null };
   auth: {
     configured: boolean;

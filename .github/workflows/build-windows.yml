@@ -1,0 +1,43 @@
+# Builds the client and the launcher on Windows for a personal offline build: the launcher embeds the
+# client without the ownership check (-DFALCON_LAUNCHER_OFFLINE=ON), so --offline can start the game
+# as a local player. The client's dist/ is kept as the workflow's artifact.
+name: Windows offline build
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      # Ninja needs the Visual Studio environment (cl.exe, the Windows SDK) on PATH.
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Configure
+        run: cmake --preset release -DFALCON_LAUNCHER_OFFLINE=ON
+
+      - name: Build the client
+        run: cmake --build --preset release -j 4
+
+      - name: Build the launcher
+        run: cmake --build --preset launcher -j 4
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: falcon-windows-dist
+          path: dist/
+          if-no-files-found: error
+          retention-days: 7

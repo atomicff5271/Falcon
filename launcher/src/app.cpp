@@ -4,6 +4,7 @@
 #include "falcon/shaderpacks/shader_packs.hpp"
 #include "falcon/mods/mod_info.hpp"
 #include "falcon/util/options_file.hpp"
+#include "falcon/worldgen/random.hpp"
 #include "avatar.hpp"
 #include "secure_store.hpp"
 #include "util.hpp"
@@ -25,8 +26,11 @@ extern char** environ;
 #endif
 
 #include <algorithm>
+#include <array>
+#include <cctype>
 #include <chrono>
 #include <condition_variable>
+#include <cstdint>
 #include <cstdlib>
 
 #ifndef FALCON_LAUNCHER_VERSION
@@ -108,6 +112,17 @@ bool freshAccount(const json& config, json& account) {
 
 json accountJson(const MinecraftAccount& a, const std::string& avatar) {
     return json{{"name", a.name}, {"uuid", a.uuid}, {"owns", a.ownsGame}, {"hasProfile", a.hasProfile}, {"avatar", avatar}};
+}
+
+// A local player's name: the characters a Minecraft name may have, at most 16, and never empty.
+std::string offlineName(std::string name) {
+    std::string out;
+    for (const char c : name) {
+        const unsigned char u = static_cast<unsigned char>(c);
+        if (std::isalnum(u) != 0 || c == '_') out.push_back(c);
+        if (out.size() >= 16) break;
+    }
+    return out.empty() ? std::string("Player") : out;
 }
 
 // The demo mode's pretend player: a small blocky face, so the UI can be worked on and photographed without an account.
@@ -194,7 +209,7 @@ App::App(HttpClient& http, AppOptions options, AppHooks hooks, Blob bundledClien
         enabledShader = gameOptions.getString("shaderPack");
     }
     state_ = json{{"phase", "boot"},
-                  {"app", {{"version", FALCON_LAUNCHER_VERSION}, {"mock", mock}, {"gameVersion", options_.gameVersion}, {"clientBundled", !client_.empty()}, {"gameDir", narrow(files_.versionDir(options_.gameVersion).wstring())}, {"platform", kPlatform}}},
+                  {"app", {{"version", FALCON_LAUNCHER_VERSION}, {"mock", mock}, {"offline", options_.offline}, {"gameVersion", options_.gameVersion}, {"clientBundled", !client_.empty()}, {"gameDir", narrow(files_.versionDir(options_.gameVersion).wstring())}, {"platform", kPlatform}}},
                   {"setup", {{"steps", json::array()}, {"error", nullptr}}},
                   {"auth", {{"configured", auth_.configured() || mock}, {"status", "signedOut"}, {"message", ""}, {"error", nullptr}}},
                   {"account", nullptr},
@@ -348,6 +363,10 @@ std::string App::handleMessage(const std::string& message) {
     if (method == "signOut") {
         cancel_ = true;
         if (hooks_.cancelSignIn) hooks_.cancelSignIn();
+        if (options_.offline) {  // (there is no Microsoft account to sign out of: the local player stays, and a saved sign-in is left alone)
+            enterOfflineHome();
+            return ok();
+        }
         std::error_code ec;
         fs::remove(accountFile(), ec);
         mutate([&](json& s) {
@@ -546,6 +565,11 @@ void App::beginBoot() {
     }
     const json config = loadConfig();
     const bool setupDone = config.value("setupVersion", 0) >= kSetupVersion && bundledClientInstalled(dataRoot(), client_);
+    if (options_.offline) {  // no Microsoft account: the setup (if it is needed) leads straight to the local player
+        if (setupDone) enterOfflineHome();
+        else startJob("setup", [this] { setupJob(); });
+        return;
+    }
     if (setupDone) {
         json account;
         if (freshAccount(config, account) && !readSignIn(accountFile()).refresh.empty()) {  // (checked in the last day: no request to Microsoft at all before the home screen)
@@ -624,10 +648,12 @@ void App::setupJob() {
     pause();
     setStep("finish", "done");
 
-    silentSignInJob();  // and straight on to the account
+    if (options_.offline) enterOfflineHome();  // (a local player: nothing to sign in)
+    else silentSignInJob();                    // and straight on to the account
 }
 
 void App::silentSignInJob() {
+    if (options_.offline) return enterOfflineHome();
     mutate([&](json& s) {
         s["phase"] = "signin";
         s["auth"]["error"] = nullptr;
@@ -660,6 +686,7 @@ void App::silentSignInJob() {
 }
 
 void App::signInJob() {
+    if (options_.offline) return enterOfflineHome();
     if (!auth_.configured()) return setAuthError({"not_configured", "This launcher has no Microsoft application id, so it cannot sign anyone in. See launcher/README.md."});
     mutate([&](json& s) {
         s["auth"]["error"] = nullptr;
@@ -784,64 +811,106 @@ void App::finishSignIn(const MicrosoftTokens& tokens) {
     });
 }
 
+// The local player offline mode plays as: the name given, and the id the game gives that name when there is no account (Java's
+// UUID.nameUUIDFromBytes("OfflinePlayer:" + name): MD5 with the version-3 and IETF-variant bits set). The same name gives the same id every time.
+MinecraftAccount App::offlineAccount() const {
+    MinecraftAccount account;
+    account.name = offlineName(options_.offlineName);
+    const std::string key = "OfflinePlayer:" + account.name;
+    std::array<std::uint8_t, 16> id = falcon::worldgen::md5(key.data(), key.size());
+    id[6] = static_cast<std::uint8_t>((id[6] & 0x0F) | 0x30);
+    id[8] = static_cast<std::uint8_t>((id[8] & 0x3F) | 0x80);
+    account.uuid = toHex(reinterpret_cast<const unsigned char*>(id.data()), id.size());
+    account.ownsGame = true;
+    account.hasProfile = true;
+    return account;
+}
+
+void App::enterOfflineHome() {
+#if !defined(FALCON_LAUNCHER_OFFLINE_CLIENT)
+    logLine("offline mode: this launcher embeds the client with the ownership check; build with -DFALCON_LAUNCHER_OFFLINE=ON for offline play");
+#endif
+    const MinecraftAccount account = offlineAccount();
+    logLine("offline mode: playing as " + account.name + " (" + account.uuid + "), no Microsoft account");
+    const bool dataFound = files_.findGameData(options_.gameVersion).has_value();
+    const std::string idle = gameIdleStatus();
+    mutate([&](json& s) {
+        avatar_.clear();
+        s["phase"] = "home";
+        s["auth"]["status"] = "signedIn";
+        s["auth"]["message"] = "";
+        s["auth"]["error"] = nullptr;
+        s["account"] = accountJson(account, avatar_);
+        s["game"]["status"] = idle;
+        s["game"]["data"] = dataFound;
+        s["game"]["error"] = nullptr;
+    });
+}
+
 void App::launchJob() {
     // 1. the bundled client is in place
     setGameProgress("working", {"client", "Preparing the Falcon client", 0, 0});
     const auto exe = installBundledClient(dataRoot(), client_);
     if (!exe) return setGameError(exe.error);
 
-    // 2. the account is checked again: the game is only started for an account that owns it
-    setGameProgress("working", {"account", "Checking your account", 0, 0});
-    SavedSignIn signIn = readSignIn(accountFile());
-    if (signIn.refresh.empty()) {
-        mutate([&](json& s) {
-            s["phase"] = "signin";
-            s["account"] = nullptr;
-            s["auth"]["status"] = "signedOut";
-        });
-        return;
-    }
-    // The sign-in is not renewed when it does not have to be. The Minecraft access token the client is started with is kept beside the refresh token and lasts about a day:
-    // while it is still good, starting the game asks Microsoft nothing at all. (Renewing here on every launch was what made a launch fail on a sign-in that was perfectly good:
-    // Microsoft rotates the refresh token on every use, so a renewal that races another one, or one that follows a rotated-away token, comes back as an expired sign-in.)
+    // 2. the account is checked again: the game is only started for an account that owns it. Offline mode starts as the local player instead,
+    //    with no account check (and no token: the client bundled for offline play has no ownership check of its own).
     MinecraftAccount account;
-    json cached;
-    const bool accountFresh = freshAccount(loadConfig(), cached);
-    if (accountFresh && accessStillGood(signIn)) {
-        account.name = cached.value("name", std::string());
-        account.uuid = cached.value("uuid", std::string());
-        account.ownsGame = true;
-        account.hasProfile = true;
-        account.accessToken = signIn.access;
-        logLine("the sign-in is still good: starting the game without asking Microsoft again");
+    if (options_.offline) {
+        account = offlineAccount();
+        logLine("offline mode: starting the game as " + account.name + " without an account check");
     } else {
-        auto tokens = auth_.refresh(signIn.refresh);
-        if (!tokens && tokens.error.code == "invalid_grant") tokens = auth_.refresh(signIn.refresh);  // (a renewal can be refused once when two of them race: one more try)
-        if (!tokens) {
-            if (tokens.error.code == "invalid_grant") {
-                std::error_code ec;
-                fs::remove(accountFile(), ec);
-                mutate([&](json& s) {
-                    s["phase"] = "signin";
-                    s["account"] = nullptr;
-                    s["auth"]["status"] = "signedOut";
-                    s["auth"]["message"] = "Your sign-in has expired. Please sign in again.";
-                });
-                return;
-            }
-            return setGameError(tokens.error);
+        setGameProgress("working", {"account", "Checking your account", 0, 0});
+        SavedSignIn signIn = readSignIn(accountFile());
+        if (signIn.refresh.empty()) {
+            mutate([&](json& s) {
+                s["phase"] = "signin";
+                s["account"] = nullptr;
+                s["auth"]["status"] = "signedOut";
+            });
+            return;
         }
-        const auto checked = auth_.minecraftAccount(tokens->accessToken);
-        if (!checked) return setGameError(checked.error);
-        account = *checked;
-        signIn.refresh = tokens->refreshToken.empty() ? signIn.refresh : tokens->refreshToken;  // (Microsoft rotates it on every use)
-        signIn.access = account.accessToken;
-        signIn.accessAt = nowSeconds();
-        signIn.accessLife = account.expiresInSeconds;
-        writeSignIn(accountFile(), signIn);
-        json config = loadConfig();
-        config["accountCheck"] = json{{"at", nowSeconds()}, {"name", account.name}, {"uuid", account.uuid}, {"avatar", avatar_}};
-        saveConfig(config);
+        // The sign-in is not renewed when it does not have to be. The Minecraft access token the client is started with is kept beside the refresh token and lasts about a day:
+        // while it is still good, starting the game asks Microsoft nothing at all. (Renewing here on every launch was what made a launch fail on a sign-in that was perfectly good:
+        // Microsoft rotates the refresh token on every use, so a renewal that races another one, or one that follows a rotated-away token, comes back as an expired sign-in.)
+        json cached;
+        const bool accountFresh = freshAccount(loadConfig(), cached);
+        if (accountFresh && accessStillGood(signIn)) {
+            account.name = cached.value("name", std::string());
+            account.uuid = cached.value("uuid", std::string());
+            account.ownsGame = true;
+            account.hasProfile = true;
+            account.accessToken = signIn.access;
+            logLine("the sign-in is still good: starting the game without asking Microsoft again");
+        } else {
+            auto tokens = auth_.refresh(signIn.refresh);
+            if (!tokens && tokens.error.code == "invalid_grant") tokens = auth_.refresh(signIn.refresh);  // (a renewal can be refused once when two of them race: one more try)
+            if (!tokens) {
+                if (tokens.error.code == "invalid_grant") {
+                    std::error_code ec;
+                    fs::remove(accountFile(), ec);
+                    mutate([&](json& s) {
+                        s["phase"] = "signin";
+                        s["account"] = nullptr;
+                        s["auth"]["status"] = "signedOut";
+                        s["auth"]["message"] = "Your sign-in has expired. Please sign in again.";
+                    });
+                    return;
+                }
+                return setGameError(tokens.error);
+            }
+            const auto checked = auth_.minecraftAccount(tokens->accessToken);
+            if (!checked) return setGameError(checked.error);
+            account = *checked;
+            signIn.refresh = tokens->refreshToken.empty() ? signIn.refresh : tokens->refreshToken;  // (Microsoft rotates it on every use)
+            signIn.access = account.accessToken;
+            signIn.accessAt = nowSeconds();
+            signIn.accessLife = account.expiresInSeconds;
+            writeSignIn(accountFile(), signIn);
+            json config = loadConfig();
+            config["accountCheck"] = json{{"at", nowSeconds()}, {"name", account.name}, {"uuid", account.uuid}, {"avatar", avatar_}};
+            saveConfig(config);
+        }
     }
     mutate([&](json& s) { s["account"] = accountJson(account, avatar_); });
     if (!account.ownsGame || !account.hasProfile) {
@@ -889,8 +958,8 @@ void App::launchJob() {
     PROCESS_INFORMATION pi{};
     std::wstring mutableCommand = command;
     // The client asks Mojang itself whether this account owns the game, with the account's Minecraft access token: it gets the token in its environment, for this
-    // one start only (the variable is gone from the launcher again at once).
-    SetEnvironmentVariableW(L"FALCON_MC_TOKEN", widen(account.accessToken).c_str());
+    // one start only (the variable is gone from the launcher again at once). Offline mode hands over no token: the local player has no account.
+    SetEnvironmentVariableW(L"FALCON_MC_TOKEN", account.accessToken.empty() ? nullptr : widen(account.accessToken).c_str());
     const BOOL started = CreateProcessW(nullptr, mutableCommand.data(), nullptr, nullptr, FALSE, 0, nullptr, exe->parent_path().c_str(), &si, &pi);
     const DWORD startError = GetLastError();
     SetEnvironmentVariableW(L"FALCON_MC_TOKEN", nullptr);
@@ -920,12 +989,13 @@ void App::launchJob() {
     logLine("starting the client; game data: " + (exportedData ? exportedData->string() : std::string("none found")));
     mutate([&](json& s) { s["game"]["data"] = exportedData.has_value(); });
     // The client asks Mojang itself whether this account owns the game, with the account's Minecraft access token: the child gets it in its own environment for this one start
-    // (the launcher's own environment is never changed, and the child wipes it from its memory as soon as it has read it).
+    // (the launcher's own environment is never changed, and the child wipes it from its memory as soon as it has read it). Offline mode hands over no token.
     std::vector<std::string> environment;
     for (char** entry = environ; entry != nullptr && *entry != nullptr; ++entry) {
         if (std::strncmp(*entry, "FALCON_MC_TOKEN=", 16) != 0) environment.emplace_back(*entry);
     }
-    environment.push_back("FALCON_MC_TOKEN=" + account.accessToken);
+    const bool tokenGiven = !account.accessToken.empty();
+    if (tokenGiven) environment.push_back("FALCON_MC_TOKEN=" + account.accessToken);
     std::vector<char*> argv, envp;
     for (std::string& a : arguments) argv.push_back(a.data());
     argv.push_back(nullptr);
@@ -938,7 +1008,7 @@ void App::launchJob() {
     pid_t child = 0;
     const int startError = posix_spawn(&child, exe->c_str(), &actions, nullptr, argv.data(), envp.data());
     posix_spawn_file_actions_destroy(&actions);
-    std::fill(environment.back().begin(), environment.back().end(), '\0');  // (the copy of the token in this process)
+    if (tokenGiven) std::fill(environment.back().begin(), environment.back().end(), '\0');  // (the copy of the token in this process)
     if (startError != 0) {
         return setGameError({"spawn", "The game could not be started (error " + std::to_string(startError) + ": " + std::strerror(startError) + ")."});
     }

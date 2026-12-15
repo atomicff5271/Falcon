@@ -823,6 +823,37 @@ void test_mock_states() {
     }
 }
 
+void test_offline_mode() {
+    const fs::path home = freshFolder("offline");
+    _putenv_s("FALCON_LAUNCHER_HOME", home.string().c_str());
+    const std::string exe = "MZ-not-really-an-exe";
+    const Blob blob{reinterpret_cast<const unsigned char*>(exe.data()), exe.size()};
+    // Setup already done, so the boot goes straight to the local player without the runtime or the network.
+    CHECK(installBundledClient(home, blob).ok());
+    writeFileAtomic(home / "launcher.json", R"({"setupVersion":1})");
+    FakeHttp http;
+    Events events;
+    AppOptions options;
+    options.offline = true;
+    options.offlineName = "Steve!";  // (characters a Minecraft name may not have are dropped)
+    App app(http, options, hooksFor(events), blob);
+    CHECK(parse(app.stateJson())["app"]["offline"].get<bool>());
+    CHECK(parse(app.handleMessage(R"({"id":1,"method":"uiReady"})"))["ok"].get<bool>());
+    CHECK(waitFor(app, [](const json& s) { return s["phase"] == "home"; }));
+    app.waitIdle();
+    const json s = parse(app.stateJson());
+    CHECK(s["auth"]["status"] == "signedIn" && s["account"]["name"] == "Steve");
+    CHECK(s["account"]["owns"].get<bool>() && s["account"]["hasProfile"].get<bool>());
+    // the id the game gives an offline player called Steve: UUID.nameUUIDFromBytes("OfflinePlayer:Steve")
+    CHECK(s["account"]["uuid"] == "5627dd98e6be3c21b8a8e92344183641");
+    CHECK(s["account"]["avatar"].get<std::string>().empty());  // (there is no Mojang profile to draw a face from)
+    CHECK(http.calls().empty());                               // no Microsoft and no Mojang: nothing was asked of the network
+    // "signing out" keeps the local player (there is no Microsoft account to leave)
+    CHECK(parse(app.handleMessage(R"({"id":2,"method":"signOut"})"))["ok"].get<bool>());
+    const json again = parse(app.stateJson());
+    CHECK(again["phase"] == "home" && again["account"]["name"] == "Steve");
+}
+
 void test_mock_flow() {
     _putenv_s("FALCON_LAUNCHER_MOCK_SPEED", "0.02");
     _putenv_s("FALCON_LAUNCHER_HOME", freshFolder("mockflow").string().c_str());
@@ -1600,6 +1631,7 @@ int main() {
     test_messages();
     test_mock_states();
     test_mock_flow();
+    test_offline_mode();
     test_sign_in_outcomes();
     test_real_flow();
     test_not_configured_and_errors();

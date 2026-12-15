@@ -2,6 +2,9 @@
 // the (bundled) Falcon client. The window is a web view showing a React page; everything it can ask for is in app.hpp.
 //
 // Options (all for development):  --mock [state]         pretend flows with no network or disk; with a state the UI is frozen in it
+//                                  --offline [name]       play as a local player: no Microsoft sign-in and no account check (the client bundled
+//                                                         must be built without the ownership check: -DFALCON_LAUNCHER_OFFLINE=ON; FALCON_OFFLINE=1 and
+//                                                         FALCON_OFFLINE_NAME=<name> do the same)
 //                                  --screenshot <file.png> [--wait <ms>]   draw the UI off-screen, save it, write <file>.txt with the timings, exit
 //                                  --selftest-signin      open the Microsoft sign-in window invisibly, check that it hands back the redirect and that it can be cancelled (no network), exit code 0 when it does
 //                                  --selftest-tables <dir>   download Falcon's data tables into <dir>/26.4 like the installation does (real network), check them, write <dir>/selftest-tables.txt, exit code 0 when they are good
@@ -40,6 +43,7 @@
 
 #include <fstream>
 #include <memory>
+#include <cstdlib>
 
 // (the publisher a launcher may require of its client: app.cpp reads it the same way, and an empty one accepts any valid signature)
 #ifndef FALCON_LAUNCHER_PUBLISHER
@@ -54,6 +58,8 @@ namespace fs = std::filesystem;
 struct Args {
     bool mock = false;
     std::string mockState;
+    bool offline = false;           // --offline [name]
+    std::string offlineName;
     std::wstring screenshot;
     int waitMs = 1500;
     bool devtools = false;
@@ -92,6 +98,9 @@ Args parseArgs(int, char**) {
             args.selfTestUpdate = argv[++i];
         } else if (a == L"--selftest-signin") {
             args.selfTestSignIn = true;
+        } else if (a == L"--offline") {
+            args.offline = true;
+            if (i + 1 < argc && argv[i + 1][0] != L'-') args.offlineName = narrow(argv[++i]);
         } else if (a == L"--verify-signature" && i + 1 < argc) {
             args.verifySignature = argv[++i];
         } else if (a == L"--devtools") {
@@ -125,6 +134,9 @@ Args parseArgs(int argc, char** argv) {
             args.selfTestUpdate = widen(argv[++i]);
         } else if (a == "--selftest-signin") {
             args.selfTestSignIn = true;
+        } else if (a == "--offline") {
+            args.offline = true;
+            if (i + 1 < argc && argv[i + 1][0] != '-') args.offlineName = argv[++i];
         } else if (a == "--verify-signature" && i + 1 < argc) {
             args.verifySignature = widen(argv[++i]);
         } else if (a == "--devtools") {
@@ -295,6 +307,9 @@ using Instance = void*;
 int launcherMain(Instance instance, const Args& args) {
     [[maybe_unused]] const Instance unusedOnLinux = instance;
     const bool testRun = args.mock || args.selfTestSignIn || !args.screenshot.empty();
+    // Offline mode is a personal build: it is left alone like a test run (no copy of itself, no shortcut, no update that would replace it with the ordinary launcher).
+    const char* offlineEnv = std::getenv("FALCON_OFFLINE");
+    const bool offlineRequested = args.offline || (offlineEnv != nullptr && *offlineEnv != '\0' && std::string(offlineEnv) != "0");
     logLine(std::string("Falcon Launcher ") + FALCON_LAUNCHER_VERSION + " starting");
     if (!args.verifySignature.empty()) return verifySignature(args.verifySignature);
     if (!args.selfTestTables.empty()) return selfTestTables(args.selfTestTables);
@@ -305,7 +320,7 @@ int launcherMain(Instance instance, const Args& args) {
     // One launcher at a time: a second start just brings the first to the front (Windows) or leaves it be (Linux, where a program cannot raise another's window).
 #ifdef _WIN32
     HANDLE single = CreateMutexW(nullptr, TRUE, L"Local\\FalconLauncherSingleInstance");
-    if (!testRun && GetLastError() == ERROR_ALREADY_EXISTS) {
+    if (!testRun && !offlineRequested && GetLastError() == ERROR_ALREADY_EXISTS) {
         if (HWND other = FindWindowW(L"FalconLauncherWindow", nullptr)) {
             ShowWindow(other, SW_RESTORE);
             SetForegroundWindow(other);
@@ -314,7 +329,7 @@ int launcherMain(Instance instance, const Args& args) {
     }
 #else
     int single = -1;
-    if (!testRun) {
+    if (!testRun && !offlineRequested) {
         std::error_code ec;
         fs::create_directories(dataRoot(), ec);
         single = ::open((dataRoot() / "launcher.lock").c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0600);  // (the lock goes with the process, however it ends)
@@ -332,7 +347,7 @@ int launcherMain(Instance instance, const Args& args) {
     // one Start menu entry, and the latest release from GitHub (see update.hpp). A test or a development build stays exactly where
     // it was started from, updates nothing and adds no shortcut: those runs pass --mock or a --selftest-*, draw a screenshot, or
     // were built without a version. So does any run that was given a data folder of its own (FALCON_LAUNCHER_HOME).
-    const bool looksAfterItself = !testRun && std::getenv("FALCON_LAUNCHER_HOME") == nullptr && !launcherIsDevelopmentBuild();
+    const bool looksAfterItself = !testRun && !offlineRequested && std::getenv("FALCON_LAUNCHER_HOME") == nullptr && !launcherIsDevelopmentBuild();
     if (looksAfterItself) {
         // (the copy that starts next makes its own single-instance mutex, so this one lets go of it first)
         const SelfAction action = maintainSelf(*http, [&single] {
@@ -346,7 +361,7 @@ int launcherMain(Instance instance, const Args& args) {
             return 0;
         }
     } else {
-        logLine("this run leaves the launcher's own copy alone (a test, a data folder of its own, or a build without a version)");
+        logLine("this run leaves the launcher's own copy alone (a test, offline mode, a data folder of its own, or a build without a version)");
     }
 #endif
 
@@ -369,6 +384,9 @@ int launcherMain(Instance instance, const Args& args) {
 
     AppOptions options;
     options.clientId = clientIdFromSettings();
+    options.offline = offlineRequested;
+    if (const char* name = std::getenv("FALCON_OFFLINE_NAME"); name != nullptr && *name != '\0') options.offlineName = name;
+    if (!args.offlineName.empty()) options.offlineName = args.offlineName;
     options.mock = args.mock || args.selfTestSignIn;
     options.mockState = args.selfTestSignIn ? std::string("signin") : args.mockState;  // (the self-test needs no account and no setup)
 

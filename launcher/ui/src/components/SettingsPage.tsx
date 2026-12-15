@@ -60,14 +60,16 @@ export function SettingsPage({ state }: { state: LauncherState }) {
               <Avatar name={account.name} avatar={account.avatar} size={40} />
               <div>
                 <div className="setting-title">{account.name}</div>
-                <div className="setting-desc">Signed in with Microsoft</div>
+                <div className="setting-desc">{state.app.offline ? 'Offline / local player' : 'Signed in with Microsoft'}</div>
               </div>
             </div>
-            <div className="setting-control">
-              <button className="btn small danger" onClick={() => void call('signOut')}>
-                <SignOut size={14} /> Sign out
-              </button>
-            </div>
+            {!state.app.offline && (
+              <div className="setting-control">
+                <button className="btn small danger" onClick={() => void call('signOut')}>
+                  <SignOut size={14} /> Sign out
+                </button>
+              </div>
+            )}
           </div>
         </section>
       )}
