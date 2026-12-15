@@ -146,8 +146,8 @@ void test_commands_real(const std::filesystem::path& dataDir, const BlockRegistr
     double lo = 0.0, hi = 0.0;
     CHECK(parseCommandRange("5", true, lo, hi) && lo == 5.0 && hi == 5.0);
     CHECK(parseCommandRange("1..5", true, lo, hi) && lo == 1.0 && hi == 5.0);
-    CHECK(parseCommandRange("..5", true, lo, hi) && lo == -1.0 / 0.0 && hi == 5.0);
-    CHECK(parseCommandRange("1..", true, lo, hi) && lo == 1.0 && hi == 1.0 / 0.0);
+    CHECK(parseCommandRange("..5", true, lo, hi) && std::isinf(lo) && lo < 0.0 && hi == 5.0);
+    CHECK(parseCommandRange("1..", true, lo, hi) && lo == 1.0 && std::isinf(hi) && hi > 0.0);
     CHECK(parseCommandRange("0.5..2.5", false, lo, hi) && lo == 0.5 && hi == 2.5);
     CHECK(!parseCommandRange("1.5", true, lo, hi) && !parseCommandRange("abc", false, lo, hi) && !parseCommandRange("", true, lo, hi) &&
           !parseCommandRange("1..2..3", true, lo, hi));

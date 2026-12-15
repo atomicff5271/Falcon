@@ -6,6 +6,7 @@
 #include <cctype>
 #include <cstdlib>
 #include <fstream>
+#include <limits>
 
 namespace falcon {
 
@@ -128,8 +129,8 @@ bool parseRangeText(const std::string& text, bool integer, double& lo, double& h
         return true;
     }
     const std::string low = text.substr(0, dots), high = text.substr(dots + 2);
-    lo = -1.0 / 0.0;
-    hi = 1.0 / 0.0;
+    lo = -std::numeric_limits<double>::infinity();
+    hi = std::numeric_limits<double>::infinity();
     if (!low.empty() && !one(low, lo)) return false;
     if (!high.empty() && !one(high, hi)) return false;
     return true;
