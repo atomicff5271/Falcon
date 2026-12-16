@@ -474,7 +474,17 @@ void GameSession::refreshSystemLines() {
 std::vector<std::string> GameSession::debugLinesRight() const {
     std::vector<std::string> lines;
     const SystemInfo& pc = systemInfo();
-    lines.push_back(format("C++20 (GCC %d.%d.%d), %d bit", __GNUC__, __GNUC_MINOR__, __GNUC_PATCHLEVEL__, static_cast<int>(sizeof(void*) * 8)));
+    // (the compiler's name and version: __GNUC__ and the others exist only under GCC and Clang, so each one is asked for its own macros)
+#if defined(__clang__)
+    const std::string compiler = format("Clang %d.%d.%d", __clang_major__, __clang_minor__, __clang_patchlevel__);
+#elif defined(_MSC_VER)
+    const std::string compiler = format("MSVC %d.%d.%d", _MSC_VER / 100, _MSC_VER % 100, _MSC_FULL_VER % 100000);
+#elif defined(__GNUC__)
+    const std::string compiler = format("GCC %d.%d.%d", __GNUC__, __GNUC_MINOR__, __GNUC_PATCHLEVEL__);
+#else
+    const std::string compiler = "unknown compiler";
+#endif
+    lines.push_back(format("C++20 (%s), %d bit", compiler.c_str(), static_cast<int>(sizeof(void*) * 8)));
     if (systemMemory_.total > 0) {
         lines.push_back("System RAM: " + formatByteSize(systemMemory_.total) + " (" + formatByteSize(systemMemory_.available) + " free)");
     }
