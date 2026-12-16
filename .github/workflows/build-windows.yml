@@ -1,7 +1,8 @@
-# Builds the client and the launcher on Windows for a personal offline build: the launcher embeds the
-# client without the ownership check (-DFALCON_LAUNCHER_OFFLINE=ON), so --offline can start the game
-# as a local player. The client's dist/ and the launcher's dist-launcher/ are kept as artifacts.
-name: Windows offline build
+# Builds the client and the launcher on Windows. The launcher embeds both client builds: the
+# licensed one (with the ownership check, used by Microsoft accounts) and the offline one (for
+# local players), so the account page can start either without a Microsoft account being required.
+# The client's dist/ and the launcher's dist-launcher/ are kept as artifacts.
+name: Windows build
 
 on:
   push:
@@ -27,7 +28,7 @@ jobs:
           arch: x64
 
       - name: Configure
-        run: cmake --preset release -DFALCON_LAUNCHER_OFFLINE=ON
+        run: cmake --preset release
 
       - name: Build the client
         run: cmake --build --preset release -j 4

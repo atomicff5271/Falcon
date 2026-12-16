@@ -48,8 +48,10 @@ Blob embeddedResource(const wchar_t* name) {
 #define FALCON_BLOB_SYMBOL __attribute__((weak))
 #endif
 extern "C" {
-extern const unsigned char falcon_client_start[] FALCON_BLOB_SYMBOL;
-extern const unsigned char falcon_client_end[] FALCON_BLOB_SYMBOL;
+extern const unsigned char falcon_client_licensed_start[] FALCON_BLOB_SYMBOL;
+extern const unsigned char falcon_client_licensed_end[] FALCON_BLOB_SYMBOL;
+extern const unsigned char falcon_client_offline_start[] FALCON_BLOB_SYMBOL;
+extern const unsigned char falcon_client_offline_end[] FALCON_BLOB_SYMBOL;
 extern const unsigned char falcon_ui_start[] FALCON_BLOB_SYMBOL;
 extern const unsigned char falcon_ui_end[] FALCON_BLOB_SYMBOL;
 extern const unsigned char falcon_icon_start[] FALCON_BLOB_SYMBOL;
@@ -66,7 +68,8 @@ Blob blobBetween(const unsigned char* begin, const unsigned char* end) {
 
 Blob embeddedResource(const wchar_t* name) {
     const std::string which = narrow(name);
-    if (which == "FALCON_CLIENT") return blobBetween(falcon_client_start, falcon_client_end);
+    if (which == "FALCON_CLIENT_LICENSED") return blobBetween(falcon_client_licensed_start, falcon_client_licensed_end);
+    if (which == "FALCON_CLIENT_OFFLINE") return blobBetween(falcon_client_offline_start, falcon_client_offline_end);
     if (which == "LAUNCHER_UI") return blobBetween(falcon_ui_start, falcon_ui_end);
     if (which == "FALCON_ICON") return blobBetween(falcon_icon_start, falcon_icon_end);
     return {};
@@ -110,13 +113,14 @@ bool bundledClientInstalled(const fs::path& dataRoot, const Blob& client, fs::pa
     return true;
 }
 
-Result<fs::path> installBundledClient(const fs::path& dataRoot, const Blob& client) {
+Result<fs::path> installBundledClient(const fs::path& dataRoot, const Blob& client, const Blob& keep) {
     using R = Result<fs::path>;
     if (client.empty()) return R::fail("no_client", "This launcher was built without the game client inside it.");
     fs::path exe;
     if (bundledClientInstalled(dataRoot, client, &exe)) return R::success(exe);
     const std::string identity = clientIdentity(client);
     const fs::path folder = clientFolder(dataRoot, identity);
+    const fs::path keptFolder = keep.empty() ? fs::path() : clientFolder(dataRoot, clientIdentity(keep));
     std::error_code ec;
     fs::create_directories(folder, ec);
     if (ec) return R::fail("disk", "Cannot create " + narrow(folder.wstring()) + ".");
@@ -128,9 +132,11 @@ Result<fs::path> installBundledClient(const fs::path& dataRoot, const Blob& clie
     fs::permissions(file, fs::perms::owner_all | fs::perms::group_read | fs::perms::group_exec | fs::perms::others_read | fs::perms::others_exec, ec);  // (a program that can be run)
 #endif
     if (!bundledClientInstalled(dataRoot, client, &exe)) return R::fail("corrupt", "The game client was written but did not read back correctly.");
-    // An older launcher's client is not needed any more (only the folders of earlier builds: nothing else in here is touched).
+    // An older launcher's client is not needed any more (only the folders of earlier builds: nothing else in here is touched). The other
+    // client the launcher carries is kept: switching between a Microsoft account and a local player must not re-extract it every time.
     for (const auto& entry : fs::directory_iterator(dataRoot / "client", ec)) {
-        if (entry.is_directory() && entry.path() != folder && isClientFolderName(narrow(entry.path().filename().wstring()))) fs::remove_all(entry.path(), ec);
+        if (!entry.is_directory() || entry.path() == folder || (!keptFolder.empty() && entry.path() == keptFolder)) continue;
+        if (isClientFolderName(narrow(entry.path().filename().wstring()))) fs::remove_all(entry.path(), ec);
     }
     return R::success(exe);
 }

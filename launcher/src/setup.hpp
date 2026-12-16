@@ -21,7 +21,9 @@ struct Blob {
 // The game client is always bundled in the launcher, so the two always fit each other. Setup puts it at
 // <dataRoot>\client\<id>\Falcon.exe, where <id> is the start of the client's SHA-256: a launcher update with a new client gets a new
 // folder, and the old ones are removed. Returns the path of the exe. Checks an existing copy (it may have been deleted or damaged).
-[[nodiscard]] Result<std::filesystem::path> installBundledClient(const std::filesystem::path& dataRoot, const Blob& client);
+// `keep` (when given) is a second client that must stay in place too: the launcher carries two, and switching accounts must not
+// throw the other one away.
+[[nodiscard]] Result<std::filesystem::path> installBundledClient(const std::filesystem::path& dataRoot, const Blob& client, const Blob& keep = {});
 // True if `<dataRoot>\client\<id>\Falcon.exe` is in place and is the bundled client.
 [[nodiscard]] bool bundledClientInstalled(const std::filesystem::path& dataRoot, const Blob& client, std::filesystem::path* exe = nullptr);
 

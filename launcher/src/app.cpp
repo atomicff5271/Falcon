@@ -105,13 +105,22 @@ bool freshAccount(const json& config, json& account) {
     const json& cached = config["accountCheck"];
     if (!cached.value("owns", false) || !cached.value("hasProfile", false)) return false;
     if (nowSeconds() - cached.value("at", static_cast<std::int64_t>(0)) > kAccountCheckSeconds) return false;
-    account = json{{"name", cached.value("name", std::string())}, {"uuid", cached.value("uuid", std::string())}, {"owns", true}, {"hasProfile", true},
+    account = json{{"name", cached.value("name", std::string())}, {"uuid", cached.value("uuid", std::string())}, {"owns", true}, {"hasProfile", true}, {"offline", false},
                    {"avatar", cached.value("avatar", std::string())}};
     return !account["name"].get<std::string>().empty();
 }
 
 json accountJson(const MinecraftAccount& a, const std::string& avatar) {
-    return json{{"name", a.name}, {"uuid", a.uuid}, {"owns", a.ownsGame}, {"hasProfile", a.hasProfile}, {"avatar", avatar}};
+    return json{{"name", a.name}, {"uuid", a.uuid}, {"owns", a.ownsGame}, {"hasProfile", a.hasProfile}, {"offline", a.offline}, {"avatar", avatar}};
+}
+
+// A local player's name as the sign-in page takes it: 3 to 16 letters, numbers or underscores (the rule a Minecraft name follows).
+bool validOfflineName(const std::string& name) {
+    if (name.size() < 3 || name.size() > 16) return false;
+    return std::all_of(name.begin(), name.end(), [](char c) {
+        const unsigned char u = static_cast<unsigned char>(c);
+        return std::isalnum(u) != 0 || c == '_';
+    });
 }
 
 // A local player's name: the characters a Minecraft name may have, at most 16, and never empty.
@@ -198,8 +207,9 @@ fs::path clientLogFile() {
 
 }  // namespace
 
-App::App(HttpClient& http, AppOptions options, AppHooks hooks, Blob bundledClient)
-    : http_(http), options_(std::move(options)), hooks_(std::move(hooks)), client_(bundledClient), auth_(http, options_.clientId), files_(http, dataRoot() / "game", options_.tables), modrinth_(http) {
+App::App(HttpClient& http, AppOptions options, AppHooks hooks, Blob bundledClient, Blob offlineClient)
+    : http_(http), options_(std::move(options)), hooks_(std::move(hooks)), client_(bundledClient), offlineClient_(offlineClient), auth_(http, options_.clientId),
+      files_(http, dataRoot() / "game", options_.tables), modrinth_(http) {
     const bool mock = options_.mock || !options_.mockState.empty();
     // The shader pack the client last had on (it keeps the choice in falcon_options.txt). Read now so the
     // Shaders tab starts on the truth instead of showing every installed pack as enabled.
@@ -209,7 +219,7 @@ App::App(HttpClient& http, AppOptions options, AppHooks hooks, Blob bundledClien
         enabledShader = gameOptions.getString("shaderPack");
     }
     state_ = json{{"phase", "boot"},
-                  {"app", {{"version", FALCON_LAUNCHER_VERSION}, {"mock", mock}, {"offline", options_.offline}, {"gameVersion", options_.gameVersion}, {"clientBundled", !client_.empty()}, {"gameDir", narrow(files_.versionDir(options_.gameVersion).wstring())}, {"platform", kPlatform}}},
+                  {"app", {{"version", FALCON_LAUNCHER_VERSION}, {"mock", mock}, {"offline", options_.offline}, {"gameVersion", options_.gameVersion}, {"clientBundled", !client_.empty() || !offlineClient_.empty()}, {"gameDir", narrow(files_.versionDir(options_.gameVersion).wstring())}, {"platform", kPlatform}}},
                   {"setup", {{"steps", json::array()}, {"error", nullptr}}},
                   {"auth", {{"configured", auth_.configured() || mock}, {"status", "signedOut"}, {"message", ""}, {"error", nullptr}}},
                   {"account", nullptr},
@@ -360,15 +370,27 @@ std::string App::handleMessage(const std::string& message) {
         cancel_ = true;
         return ok();
     }
+    if (method == "useOfflineAccount") {
+        const std::string name = stringParam(params, "name");
+        if (!validOfflineName(name)) return fail("bad_name", "A player name has 3 to 16 letters, numbers or underscores.");
+        if (busy_.load()) return fail("busy", "Something else is in progress.");
+        cancel_ = true;
+        if (hooks_.cancelSignIn) hooks_.cancelSignIn();
+        enterOfflineHome(name);
+        return ok();
+    }
     if (method == "signOut") {
         cancel_ = true;
         if (hooks_.cancelSignIn) hooks_.cancelSignIn();
-        if (options_.offline) {  // (there is no Microsoft account to sign out of: the local player stays, and a saved sign-in is left alone)
-            enterOfflineHome();
-            return ok();
-        }
         std::error_code ec;
         fs::remove(accountFile(), ec);
+        json config = loadConfig();
+        config.erase("accountCheck");
+        config.erase("accountMode");
+        config.erase("offlineAccount");
+        config.erase("offlineName");  // (older offline builds)
+        config.erase("offline");      // (older offline builds)
+        saveConfig(config);
         mutate([&](json& s) {
             avatar_.clear();
             s["phase"] = "signin";
@@ -565,34 +587,56 @@ void App::beginBoot() {
     }
     const json config = loadConfig();
     const bool setupDone = config.value("setupVersion", 0) >= kSetupVersion && bundledClientInstalled(dataRoot(), client_);
-    if (options_.offline) {  // no Microsoft account: the setup (if it is needed) leads straight to the local player
-        if (setupDone) enterOfflineHome();
-        else startJob("setup", [this] { setupJob(); });
+    if (!setupDone) {
+        startJob("setup", [this] { setupJob(); });
         return;
     }
-    if (setupDone) {
-        json account;
-        if (freshAccount(config, account) && !readSignIn(accountFile()).refresh.empty()) {  // (checked in the last day: no request to Microsoft at all before the home screen)
-            const std::string idle = gameIdleStatus();
-            const bool dataFound = files_.findGameData(options_.gameVersion).has_value();
-            logLine("the account was checked less than a day ago: going straight to the home screen");
-            avatar_ = account.value("avatar", std::string());
-            mutate([&](json& s) {
-                s["phase"] = "home";
-                s["auth"]["status"] = "signedIn";
-                s["auth"]["message"] = "";
-                s["auth"]["error"] = nullptr;
-                s["account"] = account;
-                s["game"]["status"] = idle;
-                s["game"]["data"] = dataFound;
-                s["game"]["error"] = nullptr;
-            });
-            return;
-        }
-        startJob("signin", [this] { silentSignInJob(); });
-    } else {
-        startJob("setup", [this] { setupJob(); });
+    if (options_.offline) {  // started with --offline [name] / FALCON_OFFLINE=1: straight to the local player
+        startJob("account", [this] { startSavedAccount(); });
+        return;
     }
+    json account;
+    if (freshAccount(config, account) && !readSignIn(accountFile()).refresh.empty()) {  // (checked in the last day: no request to Microsoft at all before the home screen)
+        const std::string idle = gameIdleStatus();
+        const bool dataFound = files_.findGameData(options_.gameVersion).has_value();
+        logLine("the account was checked less than a day ago: going straight to the home screen");
+        avatar_ = account.value("avatar", std::string());
+        mutate([&](json& s) {
+            s["phase"] = "home";
+            s["auth"]["status"] = "signedIn";
+            s["auth"]["message"] = "";
+            s["auth"]["error"] = nullptr;
+            s["account"] = account;
+            s["game"]["status"] = idle;
+            s["game"]["data"] = dataFound;
+            s["game"]["error"] = nullptr;
+        });
+        return;
+    }
+    startJob("account", [this] { startSavedAccount(); });
+}
+
+// The account the last start used: a local player (when the launcher was asked for one, or when that is what was chosen last), or the
+// saved Microsoft sign-in. With neither, the account page opens, where both are offered.
+void App::startSavedAccount() {
+    if (options_.offline) return enterOfflineHome(options_.offlineName);  // an explicit --offline [name] wins over a saved choice
+    const json config = loadConfig();
+    const std::string mode = config.contains("accountMode") && config["accountMode"].is_string() ? config["accountMode"].get<std::string>() : std::string();
+    std::string name;
+    if (mode == "offline") {
+        if (config.contains("offlineAccount")) {
+            if (config["offlineAccount"].is_string()) name = config["offlineAccount"].get<std::string>();
+            else if (config["offlineAccount"].is_object()) name = config["offlineAccount"].value("name", std::string());
+        }
+        if (name.empty() && config.contains("offlineName") && config["offlineName"].is_string()) name = config["offlineName"].get<std::string>();
+    } else if (mode.empty()) {
+        // Older offline builds saved the local player before accountMode existed.
+        if (config.contains("offlineName") && config["offlineName"].is_string()) name = config["offlineName"].get<std::string>();
+        else if (config.contains("offline") && config["offline"].is_object()) name = config["offline"].value("name", std::string());
+        else if (config.contains("offlineAccount") && config["offlineAccount"].is_object()) name = config["offlineAccount"].value("name", std::string());
+    }
+    if (validOfflineName(name)) return enterOfflineHome(name);
+    silentSignInJob();
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------
@@ -631,7 +675,7 @@ void App::setupJob() {
     setStep("folders", "done", narrow(dataRoot().wstring()));
 
     setStep("client", "active");
-    const auto exe = installBundledClient(dataRoot(), client_);
+    const auto exe = installBundledClient(dataRoot(), client_, offlineClient_);
     if (!exe) return failStep("client", exe.error);
     pause();
     setStep("client", "done");
@@ -648,12 +692,10 @@ void App::setupJob() {
     pause();
     setStep("finish", "done");
 
-    if (options_.offline) enterOfflineHome();  // (a local player: nothing to sign in)
-    else silentSignInJob();                    // and straight on to the account
+    startSavedAccount();  // the account it was set up for, or the account page (Microsoft or a local player)
 }
 
 void App::silentSignInJob() {
-    if (options_.offline) return enterOfflineHome();
     mutate([&](json& s) {
         s["phase"] = "signin";
         s["auth"]["error"] = nullptr;
@@ -686,7 +728,6 @@ void App::silentSignInJob() {
 }
 
 void App::signInJob() {
-    if (options_.offline) return enterOfflineHome();
     if (!auth_.configured()) return setAuthError({"not_configured", "This launcher has no Microsoft application id, so it cannot sign anyone in. See launcher/README.md."});
     mutate([&](json& s) {
         s["auth"]["error"] = nullptr;
@@ -794,6 +835,10 @@ void App::finishSignIn(const MicrosoftTokens& tokens) {
     {   // what was just checked is good for kAccountCheckSeconds: the next starts skip the entitlements and the profile
         json config = loadConfig();
         config["accountCheck"] = json{{"at", nowSeconds()}, {"name", account->name}, {"uuid", account->uuid}, {"avatar", avatar}};
+        config["accountMode"] = "microsoft";
+        config.erase("offlineAccount");
+        config.erase("offlineName");  // (older offline builds)
+        config.erase("offline");      // (older offline builds)
         saveConfig(config);
     }
     const bool dataFound = files_.findGameData(options_.gameVersion).has_value();
@@ -811,27 +856,34 @@ void App::finishSignIn(const MicrosoftTokens& tokens) {
     });
 }
 
-// The local player offline mode plays as: the name given, and the id the game gives that name when there is no account (Java's
+// The local player an offline account plays as: the name given, and the id the game gives that name when there is no account (Java's
 // UUID.nameUUIDFromBytes("OfflinePlayer:" + name): MD5 with the version-3 and IETF-variant bits set). The same name gives the same id every time.
-MinecraftAccount App::offlineAccount() const {
+MinecraftAccount App::offlineAccount(const std::string& name) const {
     MinecraftAccount account;
-    account.name = offlineName(options_.offlineName);
+    account.name = offlineName(name);
+    account.offline = true;
     const std::string key = "OfflinePlayer:" + account.name;
     std::array<std::uint8_t, 16> id = falcon::worldgen::md5(key.data(), key.size());
     id[6] = static_cast<std::uint8_t>((id[6] & 0x0F) | 0x30);
     id[8] = static_cast<std::uint8_t>((id[8] & 0x3F) | 0x80);
     account.uuid = toHex(reinterpret_cast<const unsigned char*>(id.data()), id.size());
-    account.ownsGame = true;
+    account.ownsGame = false;  // a local player is not an account that owns the game
     account.hasProfile = true;
     return account;
 }
 
-void App::enterOfflineHome() {
-#if !defined(FALCON_LAUNCHER_OFFLINE_CLIENT)
-    logLine("offline mode: this launcher embeds the client with the ownership check; build with -DFALCON_LAUNCHER_OFFLINE=ON for offline play");
-#endif
-    const MinecraftAccount account = offlineAccount();
-    logLine("offline mode: playing as " + account.name + " (" + account.uuid + "), no Microsoft account");
+void App::enterOfflineHome(const std::string& name) {
+    const MinecraftAccount account = offlineAccount(name);
+    {   // remembered for the next start (and so that a Microsoft sign-in is not tried first)
+        json config = loadConfig();
+        config["accountMode"] = "offline";
+        config["offlineAccount"] = account.name;
+        config.erase("accountCheck");
+        config.erase("offlineName");  // (older offline builds)
+        config.erase("offline");      // (older offline builds)
+        saveConfig(config);
+    }
+    logLine("offline account: playing as " + account.name + " (" + account.uuid + "), no Microsoft account");
     const bool dataFound = files_.findGameData(options_.gameVersion).has_value();
     const std::string idle = gameIdleStatus();
     mutate([&](json& s) {
@@ -848,17 +900,20 @@ void App::enterOfflineHome() {
 }
 
 void App::launchJob() {
-    // 1. the bundled client is in place
-    setGameProgress("working", {"client", "Preparing the Falcon client", 0, 0});
-    const auto exe = installBundledClient(dataRoot(), client_);
-    if (!exe) return setGameError(exe.error);
-
-    // 2. the account is checked again: the game is only started for an account that owns it. Offline mode starts as the local player instead,
-    //    with no account check (and no token: the client bundled for offline play has no ownership check of its own).
+    // 1. the account: a local player (no account check, no token), or the Microsoft account checked again
     MinecraftAccount account;
-    if (options_.offline) {
-        account = offlineAccount();
-        logLine("offline mode: starting the game as " + account.name + " without an account check");
+    bool offline = false;
+    std::string offlinePlayer;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (state_["account"].is_object()) {
+            offline = state_["account"].value("offline", false);
+            offlinePlayer = state_["account"].value("name", std::string());
+        }
+    }
+    if (offline) {
+        account = offlineAccount(offlinePlayer);
+        logLine("starting the game as offline player " + account.name + " without an account check");
     } else {
         setGameProgress("working", {"account", "Checking your account", 0, 0});
         SavedSignIn signIn = readSignIn(accountFile());
@@ -913,10 +968,18 @@ void App::launchJob() {
         }
     }
     mutate([&](json& s) { s["account"] = accountJson(account, avatar_); });
-    if (!account.ownsGame || !account.hasProfile) {
+    if (!account.offline && (!account.ownsGame || !account.hasProfile)) {
         mutate([&](json& s) { s["game"]["status"] = gameIdleStatus(); });
         return;
     }
+
+    // 2. the bundled client is in place: the one with the ownership check for a Microsoft account, the one without it for a local player
+    setGameProgress("working", {"client", "Preparing the Falcon client", 0, 0});
+    const bool useOfflineClient = account.offline && !offlineClient_.empty();
+    const Blob& bundledClient = useOfflineClient ? offlineClient_ : client_;
+    const Blob& otherClient = useOfflineClient ? client_ : offlineClient_;
+    const auto exe = installBundledClient(dataRoot(), bundledClient, otherClient);
+    if (!exe) return setGameError(exe.error);
 
     // 3. the game's files, from Mojang
     if (!files_.isInstalled(options_.gameVersion)) {
@@ -957,8 +1020,9 @@ void App::launchJob() {
     si.cb = sizeof(si);
     PROCESS_INFORMATION pi{};
     std::wstring mutableCommand = command;
-    // The client asks Mojang itself whether this account owns the game, with the account's Minecraft access token: it gets the token in its environment, for this
-    // one start only (the variable is gone from the launcher again at once). Offline mode hands over no token: the local player has no account.
+    // A Microsoft account's Minecraft access token goes to the client in its environment, for this one start only (the variable is gone from the launcher
+    // again at once): the licensed client asks Mojang whether that account owns the game, and online play uses the token. A local player has no token, and
+    // the client bundled for it has no ownership check.
     SetEnvironmentVariableW(L"FALCON_MC_TOKEN", account.accessToken.empty() ? nullptr : widen(account.accessToken).c_str());
     const BOOL started = CreateProcessW(nullptr, mutableCommand.data(), nullptr, nullptr, FALSE, 0, nullptr, exe->parent_path().c_str(), &si, &pi);
     const DWORD startError = GetLastError();
@@ -988,8 +1052,8 @@ void App::launchJob() {
     arguments.push_back("1280x720");  // (an ordinary window with its system title bar, of a good size)
     logLine("starting the client; game data: " + (exportedData ? exportedData->string() : std::string("none found")));
     mutate([&](json& s) { s["game"]["data"] = exportedData.has_value(); });
-    // The client asks Mojang itself whether this account owns the game, with the account's Minecraft access token: the child gets it in its own environment for this one start
-    // (the launcher's own environment is never changed, and the child wipes it from its memory as soon as it has read it). Offline mode hands over no token.
+    // A Microsoft account's Minecraft access token goes to the client in its own environment for this one start (the launcher's own environment is never
+    // changed, and the child wipes it from its memory as soon as it has read it). A local player hands over no token: it is not an account.
     std::vector<std::string> environment;
     for (char** entry = environ; entry != nullptr && *entry != nullptr; ++entry) {
         if (std::strncmp(*entry, "FALCON_MC_TOKEN=", 16) != 0) environment.emplace_back(*entry);
@@ -1078,7 +1142,7 @@ void App::mockJob(const std::string& which) {
             s["auth"]["status"] = "signedIn";
             s["auth"]["message"] = "";
             avatar_ = mockAvatar();
-            s["account"] = json{{"name", "FalconPlayer"}, {"uuid", "069a79f444e94726a5befca90e38aaf5"}, {"owns", true}, {"hasProfile", true}, {"avatar", avatar_}};
+            s["account"] = json{{"name", "FalconPlayer"}, {"uuid", "069a79f444e94726a5befca90e38aaf5"}, {"owns", true}, {"hasProfile", true}, {"offline", false}, {"avatar", avatar_}};
             s["game"]["status"] = "missing";
         });
     } else if (which == "launch") {
@@ -1102,7 +1166,7 @@ void App::mockJob(const std::string& which) {
 void App::applyMockState(const std::string& which) {
     const json steps = json::array({stepJson("runtime", "Checking the web runtime"), stepJson("folders", "Creating the launcher's folders"), stepJson("client", "Installing the Falcon client"),
                                     stepJson("shortcut", "Adding a Start menu shortcut"), stepJson("finish", "Finishing up")});
-    const json owner = {{"name", "FalconPlayer"}, {"uuid", "069a79f444e94726a5befca90e38aaf5"}, {"owns", true}, {"hasProfile", true}, {"avatar", mockAvatar()}};
+    const json owner = {{"name", "FalconPlayer"}, {"uuid", "069a79f444e94726a5befca90e38aaf5"}, {"owns", true}, {"hasProfile", true}, {"offline", false}, {"avatar", mockAvatar()}};
     mutate([&](json& s) {
         if (which == "setup") {
             s["phase"] = "setup";
@@ -1123,6 +1187,10 @@ void App::applyMockState(const std::string& which) {
             s["auth"]["status"] = "signedIn";
             s["account"] = owner;
             s["game"]["status"] = which == "missing" ? "missing" : "ready";
+            if (which == "offline") {
+                // A local player, as the account page makes one: no Microsoft account and no ownership claim.
+                s["account"] = json{{"name", "Steve"}, {"uuid", "5627dd98e6be3c21b8a8e92344183641"}, {"owns", false}, {"hasProfile", true}, {"offline", true}, {"avatar", ""}};
+            }
             if (which == "notowned") s["account"]["owns"] = false;
             if (which == "nodata") s["game"]["data"] = false;
             if (which == "noprofile") s["account"]["hasProfile"] = false;

@@ -3,12 +3,13 @@
 A small native launcher for Falcon (Windows, Linux and macOS), written in C++20 with a React interface. This page describes the Windows one; what differs on Linux is in the section "Linux" below, and on a Mac in "macOS".
 
 - **No browser is bundled.** The interface is a React + TypeScript page, built into one HTML file, embedded in the exe and shown by the **WebView2 runtime that Windows already has** (it ships with Windows 11 and with Microsoft Edge on Windows 10). If it is missing, the first-run setup offers to install it.
-- **Falcon is bundled.** `FalconLauncher.exe` carries `Falcon.exe` inside it and puts it in `%LOCALAPPDATA%\Falcon\client\` during setup. Nothing else to download for the client.
+- **Falcon is bundled.** `FalconLauncher.exe` carries both Falcon client builds inside it and puts the one the chosen account needs in `%LOCALAPPDATA%\Falcon\client\` (during setup for Microsoft accounts, on the first offline launch for local players). Nothing else to download for the client.
 - **One installation, kept up to date.** Started from anywhere (Downloads, the desktop), the launcher puts its one copy at `%LOCALAPPDATA%\Falcon\FalconLauncher.exe`, starts it and removes the copy it was started from; there is one "Falcon Launcher" entry in the Start menu, pointing there, and older ones are removed. At every start that copy asks GitHub for the latest release and, when it is newer, downloads its `FalconLauncher.exe`, checks the SHA-256 the release publishes, swaps itself for it and restarts. A check that fails (no network, no checksum, a download that does not match) is written to `logs\launcher.log` and the launch carries on with the version that is there. Development and tests are left alone: a launcher started with `FALCON_LAUNCHER_HOME`, with `--mock`, with a `--selftest-*` or with `--screenshot`, or one built without a version, never updates, moves or adds a shortcut.
-- **The client only plays for an account that owns Minecraft: Java Edition.** The client inside the launcher is built with the ownership check (`falcon_client_licensed`): when the launcher starts it, it hands over the signed-in account's Minecraft access token (in the environment of that one process, and removed from the launcher again at once), and the client asks Mojang's servers itself whether that account owns the game and is the profile it was started for. Started by hand, or with a token that is not a real one, it refuses and says why. The check is Mojang's answer, so it cannot be passed with a made-up one. It is a licence check, not copy protection: the source is open, and anyone who builds Falcon themselves (`cmake --build --preset release`, the `Falcon.exe` in `dist/`) gets a client without it, for development and tests.
+- **Microsoft accounts are optional, and checked.** The account page offers Microsoft sign-in and an offline local player on the same screen. For Microsoft, the client inside the launcher is built with the ownership check (`falcon_client_licensed`): when the launcher starts it, it hands over the signed-in account's Minecraft access token (in the environment of that one process, and removed from the launcher again at once), and the client asks Mojang's servers itself whether that account owns the game and is the profile it was started for. Started by hand, or with a token that is not a real one, it refuses and says why. The check is Mojang's answer, so it cannot be passed with a made-up one. It is a licence check, not copy protection: the source is open, and anyone who builds Falcon themselves (`cmake --build --preset release`, the `Falcon.exe` in `dist/`) gets a client without it, for development and tests.
+- **Offline accounts.** A local player needs no account and no network check: the name typed on the account page, and the ID the game gives that name without an account, are all it takes. The launcher starts the client built without the ownership check (`falcon_client`, the same one as `dist/`). Singleplayer and offline-mode servers work; online-mode servers need a Microsoft account.
 - **Its own title bar.** The window has no system frame: a custom title bar drags the window, with minimise and close buttons, and Windows still draws the shadow and rounded corners.
 - **Sign-in is Microsoft's own page**, opened in a window of the launcher with the Minecraft launcher's public client id (see below). No code to type, no Azure registration. Your password never goes through Falcon.
-- **Checks that you own Minecraft: Java Edition** before it does anything else, and shows your skin's head and your player name.
+- **Shows who you play as**, with the Microsoft account's skin's head and player name, or the local player's name.
 - **Pressing Play** downloads the game's assets from Mojang the first time (the client jar's `assets/` and `data/`, plus the sounds and languages, all hash-verified), and Falcon's data tables (one zip of about 2.4 MB from Falcon's own GitHub release, checked against a SHA-256 the launcher carries), then starts Falcon with your account's name and a 1280x720 window. (The launcher's own window has no system title bar, it draws its own; the game keeps an ordinary one.)
 
 The interface follows the layout of launchers such as Modrinth App: an icon sidebar (Home, Settings, and your account at the bottom), a Falcon page with an Overview, a Mods and a Logs tab, and a Settings page.
@@ -22,19 +23,16 @@ cmake --preset release
 cmake --build --preset launcher -j 3
 ```
 
-The result is `dist-launcher\FalconLauncher.exe` (about 7 MB, statically linked). The first configure downloads the WebView2 SDK headers and loader from NuGet (`Microsoft.Web.WebView2` 1.0.4314.35, checked against a SHA-256 in `launcher/CMakeLists.txt`). The launcher builds the game first, because it embeds it.
+The result is `dist-launcher\FalconLauncher.exe` (statically linked). The first configure downloads the WebView2 SDK headers and loader from NuGet (`Microsoft.Web.WebView2` 1.0.4314.35, checked against a SHA-256 in `launcher/CMakeLists.txt`). The launcher builds the game first, because it embeds it.
 
-### Offline (personal) build
+### Accounts
 
-A launcher that plays as a local player, with no Microsoft account:
+The account page offers both kinds of account:
 
-```
-cmake --preset release -DFALCON_BUILD_LAUNCHER=ON -DFALCON_LAUNCHER_OFFLINE=ON
-cmake --build --preset launcher -j 3
-FalconLauncher.exe --offline YourName
-```
+- **Microsoft.** The sign-in page opens in a window of the launcher. The account's profile name, skin, capes and online-mode servers work. The client started for it checks with Mojang that the account owns Minecraft: Java Edition.
+- **Offline.** A player name (3 to 16 letters, numbers or underscores) and nothing else. The client started for it has no ownership check. The id is the one the game gives an offline player, so it is the same on every run. Singleplayer and LAN work; online-mode servers still need a Microsoft account.
 
-`FALCON_LAUNCHER_OFFLINE=ON` embeds the same `Falcon.exe` as `dist/` (the client without the ownership check) instead of `falcon_client_licensed`. `--offline [name]` (or `FALCON_OFFLINE=1` / `FALCON_OFFLINE_NAME=<name>`) skips the sign-in and starts the game as that name; the id is the one the game gives an offline player, so it is the same on every run. The game's files, including the unpacked `assets` folder, are still downloaded from Mojang and passed to the client with `--assets`, so nothing about local asset loading changes. Singleplayer and LAN work; online-mode servers still need a real account. Do not distribute such a build as the ordinary launcher: the ownership check is the licence check.
+The last choice is kept in `launcher.json`, so the next start goes straight back to it. **Sign out** returns to the account page, where either kind can be chosen again. `--offline [name]` (or `FALCON_OFFLINE=1` / `FALCON_OFFLINE_NAME=<name>`) starts directly as that local player. The game's files, including the unpacked `assets` folder, are still downloaded from Mojang and passed to the client with `--assets`, so nothing about local asset loading changes.
 
 Tests (no window, no network, a temporary folder): `build\launcher\falcon_launcher_tests.exe`. They cover the hashing and encodings, the sign-in address and the redirect it ends at, the Microsoft/Xbox/Minecraft chain against a fake server (including every Xbox error), every way the sign-in window can end, the skin-to-avatar cutting, the game-file install against a fake Mojang (including tampered downloads), the secure token store, the message API, and a whole first-run → sign-in → launch flow.
 
@@ -42,12 +40,14 @@ Tests (no window, no network, a temporary folder): `build\launcher\falcon_launch
 
 ## Releases
 
-`tools\release_windows.ps1` builds, signs and packages a Windows release, in the only order that keeps the embedded client's signature
+`tools\release_windows.ps1` builds, signs and packages a Windows release, in the only order that keeps the embedded clients' signatures
 valid; [docs/RELEASE.md](../docs/RELEASE.md) has the steps, the certificate notes, and the download layout (`FalconLauncher-Windows-x64.zip`
 with `SHA256SUMS.txt`). The launcher checks the client's SHA-256 and Authenticode signature before starting it, and checks that the
 WebView2 installer it downloads is signed by Microsoft before running it.
 
 ## How sign-in works, and what that means
+
+Signing in is optional. The account page also offers an offline local player, which needs no Microsoft account and starts the client without the ownership check. What follows is the Microsoft path.
 
 The player signs in on `login.live.com` in a private browsing window of the launcher (nothing of the login is kept in the launcher's profile). When Microsoft sends the page on to `https://login.live.com/oauth20_desktop.srf?code=…`, the launcher catches that navigation before anything loads, takes the one-time code from the address, and trades it for tokens. From there: Xbox Live → XSTS → Minecraft services → entitlements and profile.
 
@@ -77,7 +77,7 @@ The **Mods** tab of the Falcon page searches **Modrinth** (its public API, <http
 | --- | --- |
 | `FalconLauncher.exe` | the launcher itself: started from anywhere else it puts its one copy here (and a newer one it downloaded in `update\`) |
 | `update\` | what an update of the launcher is doing: the download being checked, and the copies of earlier starts that are still to be removed |
-| `client\<id>\Falcon.exe` | the bundled client, written during setup |
+| `client\<id>\Falcon.exe` | the bundled client that the chosen account uses, written during setup or the first launch of that kind of account |
 | `game\<version>\assets`, `data` | the game's files from Mojang |
 | `game\<version>\*.json`, `*.nbt`, `biome-parameters\` | Falcon's data tables, from the zip on Falcon's GitHub release (`tables.json` holds the hash they came from) |
 | `account.bin` | the sign-in token, encrypted with Windows DPAPI for your user |
@@ -92,7 +92,7 @@ The **Mods** tab of the Falcon page searches **Modrinth** (its public API, <http
 
 | Flag | Does |
 | --- | --- |
-| `--mock [state]` | Pretend services, no account needed. States: `setup`, `signin`, `waiting`, `home`, `missing`, `notowned`, `noprofile`, `installing`, `running`, `error` |
+| `--mock [state]` | Pretend services, no account needed. States: `setup`, `signin`, `waiting`, `home`, `offline`, `missing`, `notowned`, `noprofile`, `installing`, `running`, `error` |
 | `--screenshot <png> [--wait ms]` | Draw one state in an invisible window, save a PNG, quit |
 | `--page settings\|logs` | Open the Settings page, or the Logs tab, first (for screenshots) |
 | `--selftest-signin` | The invisible sign-in window check described above |
@@ -100,7 +100,7 @@ The **Mods** tab of the Falcon page searches **Modrinth** (its public API, <http
 | `--selftest-update <dir>` | The launcher's own update with the real network, without installing anything: the latest release from GitHub, the version comparison, and the download with its SHA-256 checked, into `<dir>`. Exit code 0 when the download verified |
 | `--devtools` | Enable the browser's developer tools (F12) |
 
-Developing the page alone: `cd launcher/ui && npm install && npm run dev`. In a normal browser a fake host plays the launcher's part; put a state after the URL (`#home`, `#signin`, `#waiting`, `#installing`, `#error`, …), or `#settings` / `#logs` for those pages.
+Developing the page alone: `cd launcher/ui && npm install && npm run dev`. In a normal browser a fake host plays the launcher's part; put a state after the URL (`#home`, `#offline`, `#signin`, `#waiting`, `#installing`, `#error`, …), or `#settings` / `#logs` for those pages.
 
 ## Linux
 
@@ -109,7 +109,7 @@ The same launcher, with the same page, runs on Linux (x86-64). What is different
 - **The web view is WebKitGTK** (GTK 3, the package `libwebkit2gtk-4.1-0`; `sudo apt install libwebkit2gtk-4.1-0` on Debian and Ubuntu, `webkit2gtk4.1` on Fedora, `webkit2gtk-4.1` on Arch)
   instead of WebView2. A small script in front of the page gives it the two names it talks to the launcher with, so the page itself is the same file. The page is answered from memory to
   `falcon://app/index.html`, and nothing but it may be shown in that window (links open in the browser). No browser profile is kept on disk.
-- **One file.** `FalconLauncher` carries the page, the Falcon client (the one that checks ownership) and the icon inside it, like `FalconLauncher.exe`; setup puts the client at
+- **One file.** `FalconLauncher` carries the page, both Falcon client builds (with and without the ownership check) and the icon inside it, like `FalconLauncher.exe`; setup puts the client the chosen account needs at
   `~/.local/share/Falcon/client/<id>/Falcon`, and adds an application menu entry (`~/.local/share/applications/falcon-launcher.desktop`, with the icon next to it) so the desktop can show it with
   its icon. It needs only the C library and the packages above; the C++ runtime and OpenSSL are inside it.
 - **The window has no system title bar**, as on Windows: the page draws its own, and a press on it starts the window manager's own move (it works on X11 and Wayland). It is a fixed-size window.
@@ -131,7 +131,7 @@ The same launcher and the same page, as a `FalconLauncher.app` bundle:
 
 - **The web view is WKWebView**, a framework of the system (AppKit/WebKit): nothing to install. The page is answered from memory to `falcon://app/index.html` by a `WKURLSchemeHandler`, and the same small
   script puts `window.chrome.webview` in front of it as on Linux. A private `WKWebsiteDataStore` is used, so no profile is kept on disk and the Microsoft window keeps nothing either.
-- **One bundle.** The page, the client (with the ownership check) and the icon are inside `Contents/MacOS/FalconLauncher`; setup puts the client at `~/Library/Application Support/Falcon/client/<id>/Falcon`.
+- **One bundle.** The page, both clients (with and without the ownership check) and the icon are inside `Contents/MacOS/FalconLauncher`; setup puts the one the chosen account needs at `~/Library/Application Support/Falcon/client/<id>/Falcon`.
 - **The window is borderless** like the other systems (the page draws its own title bar). WKWebView has no window-drag of its own, so the page's drag starts a mouse-tracking loop that moves the window.
   It is fixed-size; the sign-in is a normal titled window, as there.
 - **Tokens:** `account.bin` is a file only the user can read (mode 0600 in a 0700 folder), as on Linux; signing out deletes it.

@@ -22,9 +22,9 @@ struct AppOptions {
     std::string gameVersion = "26.4";  // the Minecraft version the bundled client is made for
     DataTablesSource tables = builtinDataTables();  // where Falcon's data tables are downloaded from (tests point it at a fake)
     std::string clientId;              // the Microsoft application (client) id; defaults to the Minecraft launcher's public one; empty: sign-in is off
-    // A local build: no Microsoft account is asked for, and the game is started as a local player (a name and the id the game gives that name
-    // without an account). The client that is bundled in the launcher must then be one built without the ownership check
-    // (-DFALCON_LAUNCHER_OFFLINE=ON), else it refuses to start. Online-mode servers still need a real account.
+    // Start with a local player instead of asking which kind of account to use. `offlineName` is its name (characters a Minecraft name may not
+    // have are dropped); the id is the one the game gives that name without an account. The client bundled for offline play has no ownership
+    // check of its own. Online-mode servers still need a real Microsoft account.
     bool offline = false;
     std::string offlineName = "Player";
     // Development and tests. `mock`: no network and no disk, the flows are acted out with delays. `mockState` (implies mock): the UI is put
@@ -52,15 +52,16 @@ struct AppHooks {
 // whenever it changes. No window code in here, so the logic runs and is tested without one.
 //
 //   phase  setup -> signin -> home          setup: the first-run installation (and again after an update that changes what it does)
-//                                            signin: Microsoft account (its own page in a window of the launcher); home: signed in, ownership checked, Launch
+//                                            signin: choose an account (Microsoft, or a local player); home: an account is chosen and Launch starts the game
 //
 // Messages (JSON {"id", "method", "params"}; the answer is {"id", "ok", "result" | "error"}):
 //   uiReady, getState, signIn, cancelSignIn, signOut, recheck, launch, cancelLaunch, retrySetup, openUrl{url}, openFolder{which}, setSetting{key,value}, quit
+//   useOfflineAccount{name}: play as a local player with that name (3-16 letters, numbers or underscores), no Microsoft account
 //   searchMods{query,loader,offset}, installMod{projectId,title,loader}: the Mods tab (Modrinth). They need the network, which the window's thread must not wait for, so handleMessage returns
 //   at once with an empty string and the answer ({"id", "ok", ...}, the same form) is sent through hooks.emit when it is there. state.mods holds the mods that are installed.
 class App {
 public:
-    App(HttpClient& http, AppOptions options, AppHooks hooks, Blob bundledClient);
+    App(HttpClient& http, AppOptions options, AppHooks hooks, Blob bundledClient, Blob offlineClient = {});
     ~App();
     App(const App&) = delete;
     App& operator=(const App&) = delete;
@@ -73,15 +74,16 @@ public:
 private:
     void uiReady();
     void beginBoot();
+    void startSavedAccount();  // the account the last start used: a local player, or the Microsoft sign-in (or the account page)
 
     bool startJob(const char* name, std::function<void()> fn);
     void setupJob();
     void signInJob();
     void silentSignInJob();
     void finishSignIn(const MicrosoftTokens& tokens);
-    // Offline/local mode: the account is made up from options_.offlineName (same id the game gives that name without an account).
-    void enterOfflineHome();
-    [[nodiscard]] MinecraftAccount offlineAccount() const;
+    // A local player: the account is made up from the name (the same id the game gives that name without an account).
+    void enterOfflineHome(const std::string& name);
+    [[nodiscard]] MinecraftAccount offlineAccount(const std::string& name) const;
     [[nodiscard]] std::string fetchAvatar(const std::string& skinUrl);
     void launchJob();
     void mockJob(const std::string& which);
@@ -126,7 +128,8 @@ private:
     HttpClient& http_;
     AppOptions options_;
     AppHooks hooks_;
-    Blob client_;
+    Blob client_;         // the client with the ownership check: started for a Microsoft account
+    Blob offlineClient_;  // the client without it: started for a local player
     AuthService auth_;
     GameFiles files_;
     Modrinth modrinth_;

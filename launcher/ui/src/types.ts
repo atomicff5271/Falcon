@@ -19,6 +19,8 @@ export interface Account {
   uuid: string;
   owns: boolean;
   hasProfile: boolean;
+  /** A local player: no Microsoft account, and no ownership claim. */
+  offline: boolean;
   /** The player's head as a data: address (a small PNG); empty when there is no skin to show. */
   avatar: string;
 }

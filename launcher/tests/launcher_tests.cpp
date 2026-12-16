@@ -800,7 +800,7 @@ void test_mock_states() {
         const char* phase;
     };
     const Case cases[] = {{"setup", "setup"}, {"signin", "signin"}, {"waiting", "signin"}, {"device", "signin"}, {"error", "signin"}, {"home", "home"}, {"missing", "home"}, {"notowned", "home"},
-                          {"noprofile", "home"}, {"nodata", "home"}, {"installing", "home"}, {"running", "home"}};
+                          {"noprofile", "home"}, {"nodata", "home"}, {"installing", "home"}, {"running", "home"}, {"offline", "home"}};
     for (const Case& c : cases) {
         FakeHttp http;
         Events events;
@@ -812,9 +812,10 @@ void test_mock_states() {
         CHECK(s["phase"] == c.phase);
         CHECK(s["app"]["mock"].get<bool>());
         if (std::string(c.state) == "waiting" || std::string(c.state) == "device") CHECK(s["auth"]["status"] == "waiting" && !s["auth"]["message"].get<std::string>().empty());
-        if (s["phase"] == "home") CHECK(s["account"]["avatar"].get<std::string>().rfind("data:image/png;base64,", 0) == 0);
+        if (s["phase"] == "home" && std::string(c.state) != "offline") CHECK(s["account"]["avatar"].get<std::string>().rfind("data:image/png;base64,", 0) == 0);
         if (std::string(c.state) == "error") CHECK(!s["auth"]["error"].is_null());
         if (std::string(c.state) == "notowned") CHECK(!s["account"]["owns"].get<bool>());
+        if (std::string(c.state) == "offline") CHECK(s["account"]["offline"].get<bool>() && !s["account"]["owns"].get<bool>());
         if (std::string(c.state) == "noprofile") CHECK(!s["account"]["hasProfile"].get<bool>());
         CHECK(s["game"]["data"].get<bool>() == (std::string(c.state) != "nodata"));
         if (std::string(c.state) == "installing") CHECK(s["game"]["status"] == "working" && s["game"]["total"].get<long long>() > 0);
@@ -843,15 +844,36 @@ void test_offline_mode() {
     app.waitIdle();
     const json s = parse(app.stateJson());
     CHECK(s["auth"]["status"] == "signedIn" && s["account"]["name"] == "Steve");
-    CHECK(s["account"]["owns"].get<bool>() && s["account"]["hasProfile"].get<bool>());
+    CHECK(s["account"]["offline"].get<bool>() && !s["account"]["owns"].get<bool>() && s["account"]["hasProfile"].get<bool>());
     // the id the game gives an offline player called Steve: UUID.nameUUIDFromBytes("OfflinePlayer:Steve")
     CHECK(s["account"]["uuid"] == "5627dd98e6be3c21b8a8e92344183641");
     CHECK(s["account"]["avatar"].get<std::string>().empty());  // (there is no Mojang profile to draw a face from)
     CHECK(http.calls().empty());                               // no Microsoft and no Mojang: nothing was asked of the network
-    // "signing out" keeps the local player (there is no Microsoft account to leave)
+    {   // the choice is remembered for the next start
+        std::string text;
+        CHECK(readFile(home / "launcher.json", text));
+        const json config = parse(text);
+        CHECK(config["accountMode"] == "offline" && config["offlineAccount"] == "Steve");
+    }
+    // signing out returns to the account page, where both kinds of account are offered
     CHECK(parse(app.handleMessage(R"({"id":2,"method":"signOut"})"))["ok"].get<bool>());
-    const json again = parse(app.stateJson());
-    CHECK(again["phase"] == "home" && again["account"]["name"] == "Steve");
+    const json signedOut = parse(app.stateJson());
+    CHECK(signedOut["phase"] == "signin" && signedOut["account"].is_null());
+    // the account page can make a local player too ("Alex": 3 to 16 letters, numbers or underscores)
+    CHECK(parse(app.handleMessage(R"({"id":3,"method":"useOfflineAccount","params":{"name":"Alex"}})"))["ok"].get<bool>());
+    const json alex = parse(app.stateJson());
+    CHECK(alex["phase"] == "home" && alex["account"]["name"] == "Alex" && alex["account"]["offline"].get<bool>());
+    CHECK(parse(app.handleMessage(R"({"id":4,"method":"useOfflineAccount","params":{"name":"no spaces"}})"))["error"]["code"] == "bad_name");
+    // the next start goes straight back to that local player, without asking Microsoft
+    app.shutdown();
+    Events events2;
+    AppOptions plain;
+    App again(http, plain, hooksFor(events2), blob);
+    (void)again.handleMessage(R"({"id":1,"method":"uiReady"})");
+    CHECK(waitFor(again, [](const json& st) { return st["phase"] == "home" && st["account"]["offline"].get<bool>(); }));
+    again.waitIdle();
+    CHECK(parse(again.stateJson())["account"]["name"] == "Alex");
+    CHECK(http.calls().empty());
 }
 
 void test_mock_flow() {

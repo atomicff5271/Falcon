@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { call } from '../bridge';
 import { buyUrl, dashedUuid, formatBytes, profileUrl } from '../format';
-import { Box, Check, Copy, Cpu, Download, External, Folder, Play, Refresh, ShieldAlert, Spinner, Terminal, Sparkles } from '../icons';
+import { Box, Check, Copy, Cpu, Download, External, Folder, Play, Refresh, ShieldAlert, Spinner, Terminal, Sparkles, User } from '../icons';
 import { falconLogo } from '../logo';
 import type { LauncherState } from '../types';
 import { Avatar } from './Avatar';
@@ -124,9 +124,15 @@ function Overview({ state }: { state: LauncherState }) {
               <Avatar name={account.name} avatar={account.avatar} size={56} />
               <div>
                 <div className="account-name">{account.name}</div>
-                <div className="owns">
-                  <Check size={13} /> Owns Java Edition
-                </div>
+                {account.offline ? (
+                  <div className="account-kind">
+                    <User size={13} /> Offline account
+                  </div>
+                ) : (
+                  <div className="owns">
+                    <Check size={13} /> Owns Java Edition
+                  </div>
+                )}
               </div>
             </div>
             <dl className="props single">
@@ -195,7 +201,7 @@ export function InstancePage({ state }: { state: LauncherState }) {
   const account = state.account;
   if (!account) return null;
 
-  if (!account.owns) {
+  if (!account.offline && !account.owns) {
     return (
       <div className="page centered">
         <Notice

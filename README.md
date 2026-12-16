@@ -12,14 +12,14 @@
 
 Falcon rebuilds the Minecraft: Java Edition client from the ground up: the title screen and menus, the
 world generator, survival and creative gameplay, multiplayer, and OpenGL and Vulkan renderers. It does
-not wrap the Java client and does not start a JVM. The companion **Falcon Launcher** signs in with
-Microsoft, verifies that the account owns Java Edition, downloads the game's files, and starts the
-native client.
+not wrap the Java client and does not start a JVM. The companion **Falcon Launcher** opens with a
+choice: sign in with Microsoft for your profile, skin, and online servers, or type a local player name
+and play offline without an account. Either way it downloads the game's files and starts the native
+client.
 
 This repository contains no Minecraft code, assets, or data. Falcon reads the textures, sounds,
-language files, and data of a copy of the game that you own, at run time. A Microsoft account that
-owns **Minecraft: Java Edition** is required for the normal launcher workflow. No Java installation
-is required.
+language files, and data of a Minecraft: Java Edition installation at run time. A Microsoft account is
+optional; an offline account needs no account at all. No Java installation is required.
 
 > Falcon is an independent project and is not affiliated with, endorsed by, or supported by Mojang
 > Studios or Microsoft. Minecraft is a trademark of Mojang AB. Falcon is under active development and
@@ -78,11 +78,12 @@ is required.
 
 ### Launcher
 
-- **Microsoft sign-in and ownership check.** The Microsoft sign-in page opens in its own window;
-  the launcher handles the Xbox Live, XSTS, and Minecraft service chain and verifies ownership.
-  Tokens are stored with DPAPI on Windows and in a user-only file on Linux and macOS.
+- **Accounts are optional.** The account page offers Microsoft sign-in and an offline local player on
+  the same screen. Microsoft sign-in opens its own window and handles the Xbox Live, XSTS, and
+  Minecraft service chain; an offline player only needs a name. Tokens are stored with DPAPI on
+  Windows and in a user-only file on Linux and macOS.
 - **One-click installation.** Downloads the game's assets and Falcon's data tables, verifies
-  hashes and signatures, keeps a bundled copy of the client, installs under the user's data folder,
+  hashes and signatures, keeps the bundled clients, installs under the user's data folder,
   and creates a Start menu entry on Windows.
 - **Self-updates on Windows.** Checks GitHub Releases on startup, verifies the download, swaps
   itself in, and restarts. A missing network is not fatal.
@@ -91,8 +92,8 @@ is required.
 - **No bundled browser.** The interface is React + TypeScript built into one HTML file and shown by
   the web view the operating system already provides: WebView2 on Windows, WebKitGTK on Linux, and
   WKWebView on macOS.
-- **Offline/personal builds.** An optional build mode starts the game as a local player without a
-  Microsoft account. See [Offline personal build](#offline-personal-build).
+- **Offline play built in.** Choose a local player name and play singleplayer or offline-mode
+  servers without a Microsoft account. See [Accounts](#accounts).
 - **Logs and diagnostics.** Launcher and game logs are available in the UI, with self-test commands
   for sign-in, installation, mods, and updates.
 
@@ -133,7 +134,7 @@ macOS, OpenSSL supplies TLS and cryptography; Windows uses WinHTTP and the Windo
 | **Operating systems** | Windows 10/11 (x86-64); Linux (x86-64, glibc 2.35 or newer); macOS (Intel, or Apple silicon through Rosetta) |
 | **Graphics** | OpenGL 3.3 or newer (4.5 where available). Vulkan 1.3 is optional. |
 | **Launcher web view** | WebView2 on Windows (ships with Windows 11 and with Microsoft Edge on Windows 10); WebKitGTK 4.1 and GTK 3 on Linux; WKWebView on macOS |
-| **Account** | A Microsoft account that owns Minecraft: Java Edition (normal launcher) |
+| **Account** | Optional: a Microsoft account for your profile and online servers, or an offline local player |
 | **Java** | Not required |
 | **Network** | Sign-in and the first installation download files from Microsoft, Mojang, and GitHub |
 
@@ -158,8 +159,8 @@ use the local copies.
 Prebuilt launcher packages are produced for tagged releases and published on the
 [Releases](https://github.com/1230ahmadqwerty-svg/Falcon/releases) page. Download the package
 for your platform, verify it against the published checksum where one is provided, and run the
-launcher. If no package exists for your platform, build from source below. The launcher embeds the
-client and uses the platform web view instead of bundling a browser: WebView2 on Windows,
+launcher. If no package exists for your platform, build from source below. The launcher embeds both
+client builds and uses the platform web view instead of bundling a browser: WebView2 on Windows,
 WebKitGTK 4.1 on Linux, and WKWebView on macOS.
 
 On macOS, if Gatekeeper blocks the unsigned build, right-click the application and choose **Open**
@@ -184,7 +185,7 @@ cmake --build --preset release -j 4
 # -> dist\Falcon.exe
 ```
 
-Build the launcher (it builds the client first and embeds it):
+Build the launcher (it builds the clients first and embeds them):
 
 ```powershell
 cmake --preset release -DFALCON_BUILD_LAUNCHER=ON
@@ -254,30 +255,28 @@ run the GUI-dependent checks under Xvfb, as CI does:
 xvfb-run -a cmake --build --preset check -j 4
 ```
 
-### Offline personal build
+### Accounts
 
-To play without a Microsoft account, build the launcher with the client that has no ownership check:
+The account page offers both kinds of account on the same screen:
 
-```powershell
-cmake --preset release -DFALCON_LAUNCHER_OFFLINE=ON
-cmake --build --preset launcher -j 4
-dist-launcher\FalconLauncher.exe --offline YourName
-```
+- **Microsoft**. Opens Microsoft's own sign-in page. Your profile name, skin, capes, and online-mode
+  servers work. The client started for this account checks with Mojang that the account owns
+  Minecraft: Java Edition.
+- **Offline**. Type a player name (3 to 16 letters, numbers, or underscores) and play as a local
+  player. No Microsoft account and no ownership check are involved. The player ID is derived from the
+  name, so worlds and inventories stay attached to it. Singleplayer and offline-mode servers work;
+  online-mode servers need a Microsoft account.
 
-On Linux and macOS, use `-DFALCON_BUILD_LAUNCHER=ON -DFALCON_LAUNCHER_OFFLINE=ON` and run
-`dist-launcher/FalconLauncher --offline YourName`.
-
-`--offline [name]` and the `FALCON_OFFLINE=1` / `FALCON_OFFLINE_NAME=<name>` environment variables
-skip sign-in and start the game as a local player. Singleplayer works; online-mode servers still
-need a real account. **Do not distribute an offline build as the normal launcher:** the ownership
-check is the licence check.
+The launcher remembers the last choice. **Sign out** returns to the account page, where either kind
+can be chosen again. `--offline [name]`, `FALCON_OFFLINE=1`, and `FALCON_OFFLINE_NAME=<name>` skip
+the page and start directly as that local player. Both clients are embedded in the launcher; the one
+that matches the account is installed and started.
 
 ### Build options
 
 | Option | Default | Purpose |
 | --- | --- | --- |
 | `FALCON_BUILD_LAUNCHER` | `ON` on Windows/macOS, `OFF` elsewhere | Add the `falcon_launcher` target |
-| `FALCON_LAUNCHER_OFFLINE` | `OFF` | Embed the client without the ownership check |
 | `FALCON_VULKAN` | `ON` except macOS | Build the Vulkan renderer |
 | `FALCON_WASM_MODS` | `ON` | Build the WebAssembly mod support |
 | `FALCON_BUILD_TESTS` | `ON` | Add the test targets used by the `check` preset |
@@ -290,8 +289,8 @@ check is the licence check.
 ### Launcher
 
 1. Start `FalconLauncher`.
-2. Sign in with a Microsoft account that owns Minecraft: Java Edition. The password is entered on
-   Microsoft's page, not in Falcon.
+2. On the account page, sign in with Microsoft, or type a local player name and choose **Play
+   offline**. With Microsoft, the password is entered on Microsoft's page, not in Falcon.
 3. Press **Play**. On the first run the launcher downloads the game's files and Falcon's data
    tables, showing progress in the window.
 4. The launcher starts `Falcon.exe` with the game directory and account information. The overview
@@ -346,8 +345,8 @@ for the launcher's development and self-test flags.
 | `--mem-report` | Print memory use after each loading step |
 | `--help` | Show all client options |
 
-Launcher flags include `--offline [name]`, `--mock [state]`, `--screenshot <file.png>`,
-`--selftest-signin`, `--selftest-tables <dir>`, `--selftest-install <dir>`,
+Launcher flags include `--offline [name]` (start as a local player), `--mock [state]`,
+`--screenshot <file.png>`, `--selftest-signin`, `--selftest-tables <dir>`, `--selftest-install <dir>`,
 `--selftest-mods <dir>`, `--selftest-update <dir>`, `--verify-signature <file>`, and `--devtools`.
 
 ## Roadmap and known limitations
@@ -390,7 +389,8 @@ In short:
 - Windows and Linux both have to build; CI also builds and tests macOS.
 - Do not add Minecraft assets, code, or extracted game data to the repository. Falcon reads those
   files from the player's own installation at run time.
-- Do not weaken or bypass the launcher's ownership checks.
+- Do not remove the ownership check from the client built for Microsoft accounts, and keep the
+  local-player client a separate build.
 - For world-generation changes, use the reference-comparison tools under [`tools/terrain/`](tools/terrain/README.md)
   and include the numbers in the pull request.
 - A shader change needs its Vulkan twin; see [`docs/RENDERING.md`](docs/RENDERING.md).

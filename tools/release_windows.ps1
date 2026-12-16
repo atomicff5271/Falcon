@@ -4,10 +4,10 @@
 #   tools\release_windows.ps1 -Sign -CertThumbprint ... # signed, in the only order that keeps every signature valid
 #
 # The order matters, and this script is the only place that encodes it:
-#   1. build the Falcon client (falcon_client_licensed)
-#   2. sign build\licensed\Falcon.exe
-#   3. verify that signature
-#   4. build the launcher: windres copies the client into FALCON_CLIENT as bytes, so a signed client stays signed inside it
+#   1. build both Falcon clients (falcon_client_licensed and falcon_client)
+#   2. sign build\licensed\Falcon.exe and build\Falcon.exe
+#   3. verify both signatures
+#   4. build the launcher: windres copies both clients into its resources as bytes, so signed clients stay signed inside it
 #   5. sign dist-launcher\FalconLauncher.exe
 #   6. verify that signature
 #   7. SHA-256 of everything, into SHA256SUMS.txt
@@ -80,39 +80,44 @@ try {
         if ($LASTEXITCODE -ne 0) { throw "signtool verify failed for $File" }
     }
 
-    # ---- 1. the client ------------------------------------------------------------------------------------------------------------
+    # ---- 1. the clients -----------------------------------------------------------------------------------------------------------
     $configureArgs = @('--preset', 'release')
     if ($Publisher) { $configureArgs += "-DFALCON_LAUNCHER_PUBLISHER=$Publisher" }
     Write-Host '== configure'
     & cmake @configureArgs
     if ($LASTEXITCODE -ne 0) { throw 'cmake configure failed' }
 
-    Write-Host '== build the client'
-    & cmake --build build --target falcon_client_licensed -j $Jobs
+    Write-Host '== build the clients'
+    & cmake --build build --target falcon_client_licensed falcon_client -j $Jobs
     if ($LASTEXITCODE -ne 0) { throw 'the client build failed' }
 
     $client = Join-Path $root 'build\licensed\Falcon.exe'
-    if (-not (Test-Path $client)) { throw "the client was not built: $client" }
+    $offlineClient = Join-Path $root 'build\Falcon.exe'
+    if (-not (Test-Path $client)) { throw "the licensed client was not built: $client" }
+    if (-not (Test-Path $offlineClient)) { throw "the offline client was not built: $offlineClient" }
 
-    # ---- 2-3. sign and verify the client, before it goes into the launcher ---------------------------------------------------------
+    # ---- 2-3. sign and verify both clients, before they go into the launcher ------------------------------------------------------
     if ($Sign) {
-        Write-Host '== sign the client'
+        Write-Host '== sign the clients'
         Invoke-Sign $client
-        Write-Host '== verify the client'
+        Invoke-Sign $offlineClient
+        Write-Host '== verify the clients'
         Invoke-Verify $client
+        Invoke-Verify $offlineClient
     }
 
-    # ---- 4. the launcher (embeds the client that was just signed) -----------------------------------------------------------------
+    # ---- 4. the launcher (embeds the clients that were just signed) ---------------------------------------------------------------
     Write-Host '== build the launcher'
     & cmake --build build --target falcon_launcher -j $Jobs
     if ($LASTEXITCODE -ne 0) { throw 'the launcher build failed' }
 
-    # Building the launcher can decide the client is out of date and relink it, which replaces the signed file with an unsigned one and embeds that
-    # instead (seen while trying the signed path with a throwaway certificate: a changed compile definition was enough). The client is therefore
+    # Building the launcher can decide a client is out of date and relink it, which replaces the signed file with an unsigned one and embeds that
+    # instead (seen while trying the signed path with a throwaway certificate: a changed compile definition was enough). Both clients are therefore
     # checked again now that the launcher exists, so a package is never written whose embedded client lost its signature after step 3 said it was good.
     if ($Sign) {
-        Write-Host '== verify the client again (the launcher build may have relinked it)'
+        Write-Host '== verify the clients again (the launcher build may have relinked them)'
         Invoke-Verify $client
+        Invoke-Verify $offlineClient
     }
 
     $launcher = Join-Path $root 'dist-launcher\FalconLauncher.exe'
