@@ -173,6 +173,11 @@ PRODUCTVERSION ${PROJECT_VERSION_MAJOR},${PROJECT_VERSION_MINOR},${PROJECT_VERSI
     target_include_directories(falcon_launcher SYSTEM PRIVATE "${WV2_INCLUDE}")
     target_link_libraries(falcon_launcher PRIVATE falcon_launcher_core dwmapi gdi32 user32 comctl32)
     set_target_properties(falcon_launcher PROPERTIES OUTPUT_NAME "FalconLauncher")
+    if(MSVC)
+        # The .rc above carries launcher.manifest as RT_MANIFEST/1. The MSVC linker embeds a manifest of its own
+        # under the same type and id unless told not to, and rc.exe then fails with CVT1100 (duplicate resource).
+        target_link_options(falcon_launcher PRIVATE /MANIFEST:NO)
+    endif()
     if(MINGW)
         target_link_options(falcon_launcher PRIVATE -static)
     endif()

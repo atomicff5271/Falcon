@@ -1,6 +1,6 @@
 # Builds the client and the launcher on Windows for a personal offline build: the launcher embeds the
 # client without the ownership check (-DFALCON_LAUNCHER_OFFLINE=ON), so --offline can start the game
-# as a local player. The client's dist/ is kept as the workflow's artifact.
+# as a local player. The client's dist/ and the launcher's dist-launcher/ are kept as artifacts.
 name: Windows offline build
 
 on:
@@ -39,5 +39,12 @@ jobs:
         with:
           name: falcon-windows-dist
           path: dist/
+          if-no-files-found: error
+          retention-days: 7
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: falcon-windows-launcher
+          path: dist-launcher/
           if-no-files-found: error
           retention-days: 7
