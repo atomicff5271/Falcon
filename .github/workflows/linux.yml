@@ -43,7 +43,7 @@ jobs:
       - name: Build the client
         run: cmake --build --preset release -j 4 -- -k 0
 
-      - name: Build the launcher (with both clients inside it: licensed and offline)
+      - name: Build the launcher (with both clients inside it - licensed and offline)
         run: cmake --build --preset launcher -j 4 -- -k 0
 
       - name: Test
