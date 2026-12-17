@@ -2,7 +2,8 @@ param(
     [string]$From = '',                                  # a folder that holds the tables (default: the newest copy of 26.4 that a launcher has unpacked under %APPDATA%)
     [string]$Out = (Join-Path $env:TEMP 'falcon-data-tables'),
     [string]$Version = '26.4',
-    [string]$Tag = ''                                    # the release the zip will be uploaded to, e.g. v1.2.0 (default: the version in the launcher's CMakeLists)
+    [string]$Tag = '',                                    # the release the zip will be uploaded to, e.g. v1.2.0 (default: the version in the launcher's CMakeLists)
+    [string]$Repo = '1230ahmadqwerty-svg/Falcon'         # the GitHub repository whose release holds the zip
 )
 # Makes the zip of Falcon's data tables that the launcher downloads (launcher/src/game_files.cpp: GameFiles::dataTableFiles) and puts its address and SHA-256 into
 # launcher/src/data_tables.hpp. Run it when the tables change, then build the launcher and upload the zip to the release of that tag.
@@ -31,7 +32,7 @@ try {
 $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
 $size = (Get-Item $zip).Length
 Set-Content -Path "$zip.sha256" -Value "$hash  falcon-data-$Version.zip" -Encoding ascii
-$url = "https://github.com/itarqos5/Falcon/releases/download/$Tag/falcon-data-$Version.zip"
+$url = "https://github.com/$Repo/releases/download/$Tag/falcon-data-$Version.zip"
 $header = Join-Path $root 'launcher\src\data_tables.hpp'
 $text = Get-Content $header -Raw
 $text = [regex]::Replace($text, 'kDataTablesUrl = "[^"]*"', "kDataTablesUrl = `"$url`"")
