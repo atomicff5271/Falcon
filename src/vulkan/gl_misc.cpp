@@ -23,6 +23,9 @@ void installGlFunctions() {
 #define FALCON_GLEMU_INSTALL(ret, name, args) gl::name = &glemu::name;
     FALCON_GL_FUNCTIONS(FALCON_GLEMU_INSTALL)
 #undef FALCON_GLEMU_INSTALL
+#define FALCON_GLEMU_INSTALL_OPTIONAL(ret, name, args) gl::name = &glemu::name;
+    FALCON_GL_OPTIONAL_FUNCTIONS(FALCON_GLEMU_INSTALL_OPTIONAL)
+#undef FALCON_GLEMU_INSTALL_OPTIONAL
     const Core& c = core();
     // Drawing many sections with one call needs the device to do indirect draws with a first instance per command.
     gl::MultiDrawElementsIndirect = c.multiDrawIndirect && c.drawIndirectFirstInstance ? &glemu::MultiDrawElementsIndirect : nullptr;
@@ -31,6 +34,10 @@ void installGlFunctions() {
 }
 
 namespace glemu {
+
+void BindAttribLocation(GLuint, GLuint, const GLchar*) {}
+void BindFragDataLocation(GLuint, GLuint, const GLchar*) {}
+void DispatchComputeIndirect(GLintptr) {}
 
 const GLubyte* GetString(GLenum name) {
     static std::string vendor, renderer, version;
