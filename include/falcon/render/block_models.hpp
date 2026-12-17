@@ -55,6 +55,11 @@ struct ItemModelInfo {
 // something uses them. The baking part needs no OpenGL; uploading does. Safe to call from several threads.
 class BlockModels final : public BlockRenderProvider {
 public:
+    // Intel HD 3000 (OpenGL 3.1) allows at most 256 layers in one texture array; every textured block
+    // is therefore kept in pages of this many layers, which every OpenGL 3.1 driver can hold.
+    static constexpr int kPageSize = 256;
+    static constexpr int kMaxPages = 8;  // up to 2048 block textures (26.4 has ~1300 block pictures)
+
     BlockModels(const ResourceManager& resources, const BlockRegistry& registry);
     ~BlockModels() override;
 
@@ -73,10 +78,11 @@ public:
     void uploadPending();
     // Main thread, with a GL context: puts the right frame into every animated picture (fire, water, lava ...) for this moment, `ticks` being game ticks (20 a second).
     void animate(double ticks);
+    // Binds every texture array page on consecutive units starting at `unit` (kMaxPages units).
     void bindTextures(unsigned unit) const;
-    [[nodiscard]] std::size_t gpuBytes() const { return array_.gpuBytes(); }
-    // The pictures themselves (the block texture array): what draws a particle's bits of a block, and anything else that samples a block picture outside the chunks.
-    [[nodiscard]] const TextureArray2D& pictures() const { return array_; }
+    // Sets the mipmap filter/level of every page (the Mipmap Levels option).
+    void setMipLevels(int levels);
+    [[nodiscard]] std::size_t gpuBytes() const;
 
     // ---- tints ----
     // The colour (0xRRGGBB) a tint source gives at a position. For now one fixed plains-like colour per source;
@@ -150,7 +156,6 @@ private:
     mutable std::vector<Image> layers_;
     mutable std::vector<std::vector<Image>> layerMips_;  // per layer: its mip chain made the way the game makes it (level 0 is layers_[i])
     mutable std::vector<RenderType> layerTypes_;
-    mutable std::size_t uploaded_ = 0;
     // A picture that is a strip of frames (the .mcmeta animation): each frame with its mip levels, the order they play in and for how many ticks each.
     struct Animation {
         std::uint16_t layer = 0;
@@ -161,8 +166,9 @@ private:
     };
     mutable std::vector<Animation> animations_;
     mutable std::atomic<bool> pendingFlag_{false};
-    TextureArray2D array_;
-    int arrayCapacity_ = 0;
+    std::array<TextureArray2D, kMaxPages> pages_;
+    std::array<std::size_t, kMaxPages> pageUploaded_{};  // pictures of each page already uploaded (0..kPageSize)
+    int mipLevels_ = 4;  // (Mipmap Levels, applied to every page as it is made)
 
     Image grassMap_, foliageMap_, dryFoliageMap_;
     struct BiomeColor {

@@ -26,6 +26,7 @@
 #include <cstdint>
 #include <deque>
 #include <functional>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <unordered_map>
@@ -479,7 +480,7 @@ private:
     bool skyVisible_ = true, skyStarsOn_ = true;
     gl::GLint crackViewProj_ = -1, crackTex_ = -1;
     gl::GLuint crackVao_ = 0, crackVbo_ = 0;
-    gl::GLint uViewProj_ = -1, uOffset_ = -1, uFogColor_ = -1, uFogRange_ = -1, uAlphaCut_ = -1, uTex_ = -1, uGamma_ = -1, uFade_ = -1;
+    gl::GLint uViewProj_ = -1, uOffset_ = -1, uFogColor_ = -1, uFogRange_ = -1, uAlphaCut_ = -1, uGamma_ = -1, uFade_ = -1;
     gl::GLint uHeldLight_ = -1, uHeldOrigin_ = -1, uHeldOn_ = -1, uEnvFog_ = -1;
     bool underwater_ = false;
     std::array<float, 3> waterFogColor_{};
@@ -512,7 +513,6 @@ private:
     double boltX_ = 0.0, boltY_ = 0.0, boltZ_ = 0.0;  // the last strike, and the seconds it is still lit for
     double boltSecondsLeft_ = 0.0;
     double lastFrameSeconds_ = 0.0;  // (the frame before this one: what the weather falls by)
-    int blockMipLevels_ = -1;  // (the Mipmap Levels the block pictures were set to: -1, not set yet)
     float chunkFadeSeconds_ = 0.0f;
     std::vector<std::array<double, 4>> shadows_;      // x, y, z of where a mob stands, and how wide its shadow is
     bool cloudsOn_ = false, cloudsThick_ = false;
@@ -530,17 +530,16 @@ private:
     gl::GLuint idArenaBuffer_ = 0;
     gl::GLuint stagingBuffer_ = 0;  // new meshes are written here and copied into the arena by the GPU, so the CPU never waits for draws that use the arena
     std::size_t arenaCapacity_ = 0;  // vertices the buffer holds
-    std::size_t arenaUsed_ = 0;      // bump pointer (vertices), including dead space
-    std::size_t arenaDead_ = 0;      // freed vertices not yet reclaimed by a compaction
+    std::size_t arenaUsed_ = 0;      // high-water mark (vertices): new sections are placed from here when no freed range fits
+    std::map<std::uint32_t, std::uint32_t> arenaFree_;  // freed ranges, base -> vertices (coalesced), reused without copying the buffer
     void setupArenaVao();
     // Draws `count` indices from the shared arena at `baseVertex`; falls back to offset vertex pointers when
     // glDrawElementsBaseVertex (OpenGL 3.2) is not available (OpenGL 3.1).
     void drawArenaElements(gl::GLsizei count, gl::GLint baseVertex);
     [[nodiscard]] std::uint32_t arenaAllocate(std::uint32_t verts);
     void arenaFree(std::uint32_t base, std::uint32_t verts);
-    void arenaCompact(std::size_t newCapacity = 0);  // 0: keep the size
-    void arenaMaybeShrink();                          // gives the memory back when far fewer vertices are live than the buffer holds
     void arenaGrow(std::size_t needed);
+    void arenaReset();  // fresh minimum-size buffer when every section is gone (a dimension change)
     gl::GLuint lineVao_ = 0;
     gl::GLuint lineVbo_ = 0;
 
@@ -577,8 +576,8 @@ private:
     std::unordered_set<ChunkPos, ChunkPosHash> batchLight_;
 
     mutable std::mutex resultsMutex_;
-    std::vector<ChunkResult> chunkResults_;
-    std::vector<LightResult> lightResults_;
+    std::deque<ChunkResult> chunkResults_;
+    std::deque<LightResult> lightResults_;
     std::deque<MeshResult> meshResults_;
 
     std::atomic<int> playerChunkX_{0};

@@ -327,7 +327,7 @@ std::uint16_t BlockModels::layerFor(const std::string& texture) const {
     name = stripNamespace(name);
     std::lock_guard<std::mutex> lock(textureMutex_);
     if (const auto it = layerOf_.find(name); it != layerOf_.end()) return it->second;
-    if (layers_.size() >= 4000) return 0;
+    if (layers_.size() >= static_cast<std::size_t>(kPageSize * kMaxPages)) return 0;
     Image tile;
     Image strip;  // the whole picture, when it is a strip of animation frames
     if (name == "block/end_portal") {  // (no picture in the data: see endPortalTile)
@@ -419,39 +419,91 @@ std::size_t BlockModels::layerCount() const {
 }
 
 void BlockModels::uploadPending() {
+    if (!pendingFlag_.load(std::memory_order_acquire)) return;  // (no lock on the common frame: workers may be loading other pictures)
     std::lock_guard<std::mutex> lock(textureMutex_);
     if (!pendingFlag_.load(std::memory_order_acquire)) return;
-    if (static_cast<int>(layers_.size()) > arrayCapacity_) {
-        int capacity = std::max(256, arrayCapacity_);
-        while (capacity < static_cast<int>(layers_.size())) capacity *= 2;
-        array_ = TextureArray2D(tile_, capacity);
-        arrayCapacity_ = capacity;
-        uploaded_ = 0;
+    gl::ActiveTexture(gl::TEXTURE0);
+    const int pages = std::min(kMaxPages, (static_cast<int>(layers_.size()) + kPageSize - 1) / kPageSize);
+    // Upload at most this many new pictures a frame: a burst of newly discovered blocks must not stall a frame.
+    constexpr std::size_t kUploadsPerCall = 64;
+    std::size_t uploads = 0;
+    for (int p = 0; p < pages && uploads < kUploadsPerCall; ++p) {
+        const std::size_t end = std::min(layers_.size(), static_cast<std::size_t>((p + 1) * kPageSize));
+        if (pages_[p].id() == 0) {
+            pages_[p] = TextureArray2D(tile_, kPageSize);
+            gl::ActiveTexture(gl::TEXTURE0);
+            gl::BindTexture(gl::TEXTURE_2D_ARRAY, pages_[p].id());
+            gl::TexParameteri(gl::TEXTURE_2D_ARRAY, gl::TEXTURE_MAX_LEVEL, mipLevels_);
+            gl::TexParameteri(gl::TEXTURE_2D_ARRAY, gl::TEXTURE_MIN_FILTER, mipLevels_ > 0 ? gl::NEAREST_MIPMAP_LINEAR : gl::NEAREST);
+            pageUploaded_[p] = 0;
+        }
+        const std::size_t base = static_cast<std::size_t>(p * kPageSize);
+        while (pageUploaded_[p] < end - base && uploads < kUploadsPerCall) {
+            const std::size_t local = pageUploaded_[p];
+            const std::size_t layer = base + local;
+            pages_[p].setLayer(static_cast<int>(local), layers_[layer]);
+            pages_[p].setLayerMips(static_cast<int>(local), layerMips_[layer]);  // (the game's mip levels, not the GPU's box filter)
+            ++pageUploaded_[p];
+            ++uploads;
+        }
     }
-    for (std::size_t i = uploaded_; i < layers_.size(); ++i) {
-        array_.setLayer(static_cast<int>(i), layers_[i]);
-        array_.setLayerMips(static_cast<int>(i), layerMips_[i]);  // (the game's mip levels, not the GPU's box filter)
+    bool complete = true;
+    for (int p = 0; p < pages; ++p) {
+        const std::size_t end = std::min(layers_.size(), static_cast<std::size_t>((p + 1) * kPageSize));
+        const std::size_t base = static_cast<std::size_t>(p * kPageSize);
+        if (pageUploaded_[p] < end - base) complete = false;
     }
-    uploaded_ = layers_.size();
-    pendingFlag_.store(false, std::memory_order_release);
+    if (complete) pendingFlag_.store(false, std::memory_order_release);
 }
 
 void BlockModels::animate(double ticks) {
     std::lock_guard<std::mutex> lock(textureMutex_);
+    gl::ActiveTexture(gl::TEXTURE0);
     for (Animation& a : animations_) {
-        if (static_cast<std::size_t>(a.layer) >= uploaded_ || a.total <= 0) continue;
+        const int page = a.layer / kPageSize;
+        const int local = a.layer % kPageSize;
+        if (page >= kMaxPages || static_cast<std::size_t>(local) >= pageUploaded_[static_cast<std::size_t>(page)] || pages_[static_cast<std::size_t>(page)].id() == 0 || a.total <= 0) continue;
         int t = static_cast<int>(std::fmod(ticks, static_cast<double>(a.total)));
         std::size_t shown = 0;
         for (; shown + 1 < a.order.size() && t >= a.ticks[shown]; ++shown) t -= a.ticks[shown];
         if (static_cast<int>(shown) == a.shown) continue;
         a.shown = static_cast<int>(shown);
         const std::vector<Image>& frame = a.frames[static_cast<std::size_t>(a.order[shown])];
-        array_.setLayer(a.layer, frame[0]);
-        array_.setLayerMips(a.layer, frame);
+        pages_[static_cast<std::size_t>(page)].setLayer(local, frame[0]);
+        pages_[static_cast<std::size_t>(page)].setLayerMips(local, frame);
     }
 }
 
-void BlockModels::bindTextures(unsigned unit) const { array_.bind(unit); }
+void BlockModels::bindTextures(unsigned unit) const {
+    for (int i = 0; i < kMaxPages; ++i) {
+        gl::ActiveTexture(gl::TEXTURE0 + unit + static_cast<unsigned>(i));
+        gl::BindTexture(gl::TEXTURE_2D_ARRAY, pages_[static_cast<std::size_t>(i)].id());
+    }
+    gl::ActiveTexture(gl::TEXTURE0);
+}
+
+void BlockModels::setMipLevels(int levels) {
+    const int wanted = std::clamp(levels, 0, 4);
+    if (wanted == mipLevels_) return;
+    std::lock_guard<std::mutex> lock(textureMutex_);
+    mipLevels_ = wanted;
+    for (TextureArray2D& page : pages_) {
+        if (page.id() == 0) continue;
+        gl::ActiveTexture(gl::TEXTURE0);
+        gl::BindTexture(gl::TEXTURE_2D_ARRAY, page.id());
+        gl::TexParameteri(gl::TEXTURE_2D_ARRAY, gl::TEXTURE_MAX_LEVEL, wanted);
+        gl::TexParameteri(gl::TEXTURE_2D_ARRAY, gl::TEXTURE_MIN_FILTER, wanted > 0 ? gl::NEAREST_MIPMAP_LINEAR : gl::NEAREST);
+    }
+    gl::ActiveTexture(gl::TEXTURE0);
+}
+
+std::size_t BlockModels::gpuBytes() const {
+    // pages_ is only touched on the main thread (uploadPending/animate/bind/setMipLevels), so no texture lock is needed here:
+    // this is called every frame for the debug overlay, and waiting on a worker decoding a PNG here stalled the frame.
+    std::size_t total = 0;
+    for (const TextureArray2D& page : pages_) total += page.gpuBytes();
+    return total;
+}
 
 // ---------------------------------------------------------------------------------------------------------------
 // Tints

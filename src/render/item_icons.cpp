@@ -591,6 +591,7 @@ ItemIcons::~ItemIcons() {
         std::lock_guard<std::mutex> lock(queueMutex_);
         stopping_ = true;
         queue_.clear();
+        urgent_.clear();
     }
     wake_.notify_all();
     if (worker_.joinable()) worker_.join();
@@ -607,46 +608,64 @@ void ItemIcons::workerLoop() {
         {
             std::unique_lock<std::mutex> lock(queueMutex_);
             idle_.notify_all();
-            wake_.wait(lock, [this] { return stopping_ || !queue_.empty(); });
+            wake_.wait(lock, [this] { return stopping_ || !urgent_.empty() || !queue_.empty(); });
             if (stopping_) return;
-            job = std::move(queue_.front());
-            queue_.pop_front();
+            // What is on screen right now goes before the rows prefetched ahead of it.
+            if (!urgent_.empty()) {
+                job = std::move(urgent_.front());
+                urgent_.pop_front();
+            } else {
+                job = std::move(queue_.front());
+                queue_.pop_front();
+            }
             busy_ = true;
-        }
-        std::string key;
-        {
-            std::lock_guard<std::mutex> lock(renderMutex_);
-            key = pictureKey(job.stack, job.properties);
         }
         Image image = renderWith(job.stack, iconPixels_.load(std::memory_order_relaxed), job.properties);
         {
             std::lock_guard<std::mutex> lock(queueMutex_);
-            ready_[key] = std::move(image);
-            queued_.erase(key);
+            if (!stopping_) ready_[job.key] = std::move(image);
+            queued_.erase(job.key);
             busy_ = false;
         }
+        idle_.notify_all();
     }
 }
 
-void ItemIcons::prefetch(const ItemStack& stack) {
+void ItemIcons::requestBackground(std::string key, const ItemStack& stack, const ItemModelProperties& properties, bool urgent) {
     if (stack.isEmpty()) return;
-    Queued job{stack, propertiesFor(stack)};  // (the state is read here, on the thread that draws: the worker never touches it)
-    std::string key;
-    {
-        std::lock_guard<std::mutex> lock(renderMutex_);
-        key = pictureKey(stack, job.properties);
-    }
-    if (cell_.count(key) != 0) return;
     std::lock_guard<std::mutex> lock(queueMutex_);
-    if (ready_.count(key) != 0 || !queued_.insert(key).second) return;
-    queue_.push_back(std::move(job));
+    if (ready_.count(key) != 0) return;
+    if (queued_.count(key) != 0) {
+        if (urgent) {  // visible row: move it ahead of the rows that were only prefetched
+            for (auto it = queue_.begin(); it != queue_.end(); ++it) {
+                if (it->key == key) {
+                    urgent_.push_back(std::move(*it));
+                    queue_.erase(it);
+                    wake_.notify_one();
+                    break;
+                }
+            }
+        }
+        return;
+    }
+    queued_.insert(key);
+    Queued job{key, stack, properties};
+    (urgent ? urgent_ : queue_).push_back(std::move(job));
     if (!worker_.joinable()) worker_ = std::thread([this] { workerLoop(); });
     wake_.notify_one();
 }
 
+void ItemIcons::prefetch(const ItemStack& stack) {
+    if (stack.isEmpty()) return;
+    const ItemModelProperties properties = propertiesFor(stack);  // (the state is read here, on the thread that draws: the worker never touches it)
+    const std::string key = pictureKey(stack, properties);
+    if (cell_.count(key) != 0) return;
+    requestBackground(key, stack, properties, false);
+}
+
 void ItemIcons::waitForPrefetch() {
     std::unique_lock<std::mutex> lock(queueMutex_);
-    idle_.wait(lock, [this] { return queue_.empty() && !busy_; });
+    idle_.wait(lock, [this] { return (queue_.empty() && urgent_.empty() && !busy_) || stopping_; });
 }
 
 std::size_t ItemIcons::readyCount() {
@@ -654,15 +673,15 @@ std::size_t ItemIcons::readyCount() {
     return ready_.size();
 }
 
-// (Callers hold renderMutex_, or are the only ones: tests.)
 const ResolvedItemModel& ItemIcons::resolved(const std::string& itemModel, const std::string& context, const ItemModelProperties& properties) {
     std::string cacheKey = context == "gui" ? itemModel : itemModel + "|" + context;
     // The state the model dispatches on: a compass's needle (32 frames and the bound-to-a-lodestone pair), a bow's draw, a
     // crossbow's wind-up and what it holds, a worn-out elytra.
     const std::string state = properties.keySuffix();
     if (!state.empty()) cacheKey += "|" + state;
+    std::lock_guard<std::mutex> lock(resolvedMutex_);
     const auto found = resolved_.find(cacheKey);
-    if (found != resolved_.end()) return found->second;
+    if (found != resolved_.end()) return *found->second;
     ResolvedItemModel result;
     const std::size_t modelColon = itemModel.find(':');  // (a mod's item: "examplemod:ruby" is assets/examplemod/items/ruby.json)
     const auto text = models_.resources().readText(modelColon == std::string::npos ? ResourceLocation("minecraft", "items/" + itemModel + ".json") : ResourceLocation(itemModel.substr(0, modelColon), "items/" + itemModel.substr(modelColon + 1) + ".json"));
@@ -676,7 +695,10 @@ const ResolvedItemModel& ItemIcons::resolved(const std::string& itemModel, const
             result = resolveItemModel(doc, &models_, context, properties);
         }
     }
-    return resolved_.emplace(cacheKey, std::move(result)).first->second;
+    auto entry = std::make_unique<ResolvedItemModel>(std::move(result));
+    ResolvedItemModel& stored = *entry;
+    resolved_.emplace(std::move(cacheKey), std::move(entry));
+    return stored;
 }
 
 struct ItemIcons::Rendered {
@@ -927,62 +949,59 @@ void ItemIcons::setScale(int guiScale) {
     const int s = std::clamp(16 * guiScale, 16, kMaxSize);
     if (s == iconPixels_.load(std::memory_order_relaxed)) return;
     iconPixels_.store(s, std::memory_order_relaxed);
-    // The icons were made at the old size; drop them so they are re-made at the new one (crisp at 1:1 again).
+    // The icons were made at the old size; drop them so they are re-made at the new one (crisp at 1:1 again). Pending
+    // jobs stay queued: the worker reads the current size when it renders them, and any picture it finished at the old
+    // size is rejected by slot()'s width check and queued again.
     cell_.clear();
-    next_ = 0;
+    next_ = 1;  // cell 0 stays the transparent placeholder
     std::lock_guard<std::mutex> lock(queueMutex_);
     ready_.clear();
-    queued_.clear();
-    queue_.clear();
 }
 
-// The atlas cell of a stack: the model it resolves to this frame, not the numbers that picked it, so that a bow drawn and a bow
-// at rest that come to the same model share one picture and one cell.
+// The cache key of a picture: the item model, its own colour and its state. Deliberately does not resolve the item
+// definition or touch the rendering caches: this runs on the main thread for every item of every frame.
 std::string ItemIcons::pictureKey(const ItemStack& stack, const ItemModelProperties& properties) {
     std::string key = iconKey(stack);
     if (stack.isEmpty()) return key;
-    const ResolvedItemModel& model = resolved(stack.type().itemModel, "gui", properties);
-    for (const IconPart& part : model.parts) key += "|" + part.model + "/" + part.special + "/" + part.specialDetail + "/" + part.specialTexture;
+    const std::string state = properties.keySuffix();
+    if (!state.empty()) key += "|" + state;
     return key;
 }
 
 ItemIcons::Slot ItemIcons::slot(const ItemStack& stack) {
     if (atlas_.id() == 0) atlas_ = Texture2D::empty(kMaxSize * kColumns, kMaxSize * kRows, FilterMode::Nearest);  // (the first picture: now there is a GL context)
+    if (stack.isEmpty()) return {0.0f, 0.0f};
     const ItemModelProperties properties = propertiesFor(stack);
-    std::string key;
+    const std::string key = pictureKey(stack, properties);
+    if (const auto it = cell_.find(key); it != cell_.end()) {
+        const int index = it->second;
+        return {static_cast<float>((index % kColumns) * kMaxSize), static_cast<float>((index / kColumns) * kMaxSize)};
+    }
+    Image picture;
     {
-        std::lock_guard<std::mutex> lock(renderMutex_);  // (pictureKey reads the resolved models)
-        key = pictureKey(stack, properties);
+        std::lock_guard<std::mutex> lock(queueMutex_);
+        if (const auto r = ready_.find(key); r != ready_.end()) {  // made in the background already
+            picture = std::move(r->second);
+            ready_.erase(r);
+        }
     }
-    auto it = cell_.find(key);
-    if (it == cell_.end()) {
+    if (!picture.empty() && picture.width == iconPixels_.load(std::memory_order_relaxed)) {
         const int capacity = kColumns * kRows;
-        const int index = next_ % capacity;
-        if (next_ >= capacity) {  // reuse the oldest cell
-            for (auto e = cell_.begin(); e != cell_.end(); ++e) {
-                if (e->second == index) {
-                    cell_.erase(e);
-                    break;
-                }
+        if (next_ < 1 || next_ >= capacity) next_ = 1;  // 1..capacity-1: cell 0 is the transparent placeholder
+        const int index = next_++;
+        for (auto e = cell_.begin(); e != cell_.end(); ++e) {
+            if (e->second == index) {  // reuse the oldest cell
+                cell_.erase(e);
+                break;
             }
         }
-        ++next_;
-        Image picture;
-        bool prepared = false;
-        {
-            std::lock_guard<std::mutex> lock(queueMutex_);
-            if (const auto r = ready_.find(key); r != ready_.end()) {  // made in the background already
-                picture = std::move(r->second);
-                ready_.erase(r);
-                prepared = true;
-            }
-        }
-        if (!prepared || picture.width != iconPixels_.load(std::memory_order_relaxed)) picture = renderWith(stack, iconPixels_.load(std::memory_order_relaxed), properties);
         atlas_.upload((index % kColumns) * kMaxSize, (index / kColumns) * kMaxSize, picture);
-        it = cell_.emplace(key, index).first;
+        cell_.emplace(key, index);
+        return {static_cast<float>((index % kColumns) * kMaxSize), static_cast<float>((index / kColumns) * kMaxSize)};
     }
-    const int index = it->second;
-    return {static_cast<float>((index % kColumns) * kMaxSize), static_cast<float>((index / kColumns) * kMaxSize)};
+    // Not made yet (or made at an old scale): ask the background worker and draw the placeholder this frame.
+    requestBackground(key, stack, properties, true);
+    return {0.0f, 0.0f};
 }
 
 }  // namespace falcon

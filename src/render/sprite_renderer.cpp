@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <string>
 
 namespace falcon {
 namespace {
@@ -42,7 +43,26 @@ in float vDist;
 flat in float vLayer;
 flat in float vFromBlocks;
 uniform sampler2D uPicture;           // the clouds, the rain, a shadow
-uniform sampler2DArray uPictures;     // the block pictures (a particle's bits)
+uniform sampler2DArray uPictures0;    // the block pictures (a particle's bits), in pages of 256 layers
+uniform sampler2DArray uPictures1;
+uniform sampler2DArray uPictures2;
+uniform sampler2DArray uPictures3;
+uniform sampler2DArray uPictures4;
+uniform sampler2DArray uPictures5;
+uniform sampler2DArray uPictures6;
+uniform sampler2DArray uPictures7;
+vec4 blockPicture(float layer, vec2 uv) {
+    int page = int(floor(layer * (1.0 / 256.0) + 0.0001));
+    float local = layer - float(page * 256);
+    if (page == 0) return texture(uPictures0, vec3(uv, local));
+    if (page == 1) return texture(uPictures1, vec3(uv, local));
+    if (page == 2) return texture(uPictures2, vec3(uv, local));
+    if (page == 3) return texture(uPictures3, vec3(uv, local));
+    if (page == 4) return texture(uPictures4, vec3(uv, local));
+    if (page == 5) return texture(uPictures5, vec3(uv, local));
+    if (page == 6) return texture(uPictures6, vec3(uv, local));
+    return texture(uPictures7, vec3(uv, local));
+}
 uniform sampler2D uLightmap;          // the world's light map: sky light across, block light down
 uniform vec3 uFogColor;
 uniform vec2 uFogRange;               // the world's fog: start, end (distance from the camera)
@@ -57,7 +77,7 @@ void main() {
         alpha = vColor.a * clamp(1.0 - dot(d, d), 0.0, 1.0);
         col = vColor.rgb;
     } else {
-        t = vFromBlocks > 0.5 ? texture(uPictures, vec3(vUv, vLayer)) : texture(uPicture, vUv);
+        t = vFromBlocks > 0.5 ? blockPicture(vLayer, vUv) : texture(uPicture, vUv);
         alpha = t.a * vColor.a;
         col = t.rgb * vColor.rgb;
     }
@@ -79,11 +99,18 @@ void SpriteRenderer::init() {
     shader_ = ShaderProgram("sprite", kVertexShader, kFragmentShader);
     uViewProj_ = shader_.uniform("uViewProj");
     uPicture_ = shader_.uniform("uPicture");
-    uPictures_ = shader_.uniform("uPictures");
     uLightmap_ = shader_.uniform("uLightmap");
     uFogColor_ = shader_.uniform("uFogColor");
     uFogRange_ = shader_.uniform("uFogRange");
     uFullbright_ = shader_.uniform("uFullbright");
+    shader_.use();
+    gl::Uniform1i(uPicture_, 0);
+    for (int i = 0; i < BlockModels::kMaxPages; ++i) {
+        const std::string name = "uPictures" + std::to_string(i);
+        uPictures_[static_cast<std::size_t>(i)] = shader_.uniform(name.c_str());
+        gl::Uniform1i(uPictures_[static_cast<std::size_t>(i)], 1 + i);
+    }
+    gl::Uniform1i(uLightmap_, 9);
     gl::GenVertexArrays(1, &vao_);
     gl::GenBuffers(1, &vbo_);
     gl::BindVertexArray(vao_);
@@ -101,7 +128,7 @@ void SpriteRenderer::init() {
 }
 
 void SpriteRenderer::begin(const Matrix4f& viewProj, const std::array<float, 3>& fogColor, const std::array<float, 2>& fogRange, const Texture2D& picture,
-                           const TextureArray2D* blockPictures, gl::GLuint lightmap, bool fullbright) {
+                           const BlockModels* blockModels, gl::GLuint lightmap, bool fullbright) {
     vertices_.clear();
     shader_.use();
     gl::UniformMatrix4fv(uViewProj_, 1, 0, viewProj.m.data());
@@ -109,13 +136,17 @@ void SpriteRenderer::begin(const Matrix4f& viewProj, const std::array<float, 3>&
     gl::Uniform2f(uFogRange_, fogRange[0], fogRange[1]);
     gl::Uniform1f(uFullbright_, fullbright ? 1.0f : 0.0f);
     picture.bind(0);
-    gl::Uniform1i(uPicture_, 0);
-    if (blockPictures != nullptr) blockPictures->bind(1);
-    gl::Uniform1i(uPictures_, 1);
-    gl::ActiveTexture(gl::TEXTURE0 + 2);
+    if (blockModels != nullptr) {
+        blockModels->bindTextures(1);  // units 1..8, keeping unit 0 for the plain picture
+    } else {
+        for (int i = 0; i < BlockModels::kMaxPages; ++i) {
+            gl::ActiveTexture(gl::TEXTURE0 + 1 + static_cast<unsigned>(i));
+            gl::BindTexture(gl::TEXTURE_2D_ARRAY, 0);
+        }
+    }
+    gl::ActiveTexture(gl::TEXTURE0 + 9);
     gl::BindTexture(gl::TEXTURE_2D, lightmap);
     gl::ActiveTexture(gl::TEXTURE0);
-    gl::Uniform1i(uLightmap_, 2);
 }
 
 void SpriteRenderer::quad(const std::array<float, 3>& p0, const std::array<float, 3>& p1, const std::array<float, 3>& p2, const std::array<float, 3>& p3, float u0, float v0, float u1,

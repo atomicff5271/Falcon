@@ -12,6 +12,7 @@
 #include <atomic>
 #include <condition_variable>
 #include <deque>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -128,7 +129,9 @@ public:
         float u = 0.0f;  // top-left of the icon in the atlas texture, in pixels
         float v = 0.0f;
     };
-    // Where the picture of an item is (made now if it is new). Needs a GL context (the atlas is made with the first picture).
+    // Where the picture of an item is. A picture that is not ready yet is made in the background: the placeholder
+    // cell (transparent) is returned instead, and the real icon appears on a later frame. Never blocks the caller.
+    // Needs a GL context (the atlas is made with the first picture).
     [[nodiscard]] Slot slot(const ItemStack& stack);
     // The state of the item the player is using, which every picture made from here on reads (the game's GUI resolves each
     // item against the local player). Call once a frame, before anything draws an item.
@@ -143,7 +146,7 @@ public:
 
     // Asks for the picture of an item to be made in the background, so that slot() finds it ready. Reading an item's files costs
     // some milliseconds, a whole creative tab some dozens of them, which would show as a hitch if it were all done in one frame.
-    // Cheap to call every frame for items that are on screen or about to be.
+    // Cheap to call every frame for items that are on screen or about to be; never blocks on the worker's rendering.
     void prefetch(const ItemStack& stack);
     // For tests: waits until everything asked for with prefetch() is made, and how many pictures wait to be put in the atlas.
     void waitForPrefetch();
@@ -177,29 +180,33 @@ public:
 private:
     struct Rendered;
     [[nodiscard]] Rendered renderPart(const IconPart& part, int size, int stackColor = -1);
-    // A picture is kept under the model it resolves to rather than under the numbers that picked it: two states that come to
-    // the same model (a crossbow's wind-up either side of a threshold's neighbour) are one picture.
+    // A picture is kept under a cheap key of the item model, its colour and its state (no files read on the main thread).
     [[nodiscard]] std::string pictureKey(const ItemStack& stack, const ItemModelProperties& properties);
     [[nodiscard]] Image renderWith(const ItemStack& stack, int size, const ItemModelProperties& properties);
     [[nodiscard]] Image renderModelWith(const std::string& itemModel, int size, int stackColor, const ItemModelProperties& properties);
-    // One picture asked for in the background: the stack and the state it was asked for in.
+    // One picture asked for in the background: the key it will be kept under, the stack and the state it was asked for in.
     struct Queued {
+        std::string key;
         ItemStack stack;
         ItemModelProperties properties;
     };
 
+    void requestBackground(std::string key, const ItemStack& stack, const ItemModelProperties& properties, bool urgent);
     void workerLoop();
 
     BlockModels& models_;
     Texture2D atlas_;
-    std::unordered_map<std::string, int> cell_;  // main thread only
-    int next_ = 0;
+    std::unordered_map<std::string, int> cell_;  // main thread only; cell 0 is the transparent placeholder
+    int next_ = 1;
     std::atomic<int> iconPixels_{48};  // read by the background worker too
     ItemUseState useState_;           // main thread only (what every picture made this frame is drawn for)
 
-    // Making a picture touches these: one picture at a time, from the main thread or the worker.
+    // The resolved item definitions: short critical sections only, so the hand renderer never waits for icon rasterisation.
+    std::mutex resolvedMutex_;
+    // Heap-owned entries keep the returned reference valid without touching the container while the worker resolves another item.
+    std::unordered_map<std::string, std::unique_ptr<ResolvedItemModel>> resolved_;
+    // Making a picture touches these: one picture at a time, from the main thread or the worker. Never held by slot()/prefetch().
     std::mutex renderMutex_;
-    std::unordered_map<std::string, ResolvedItemModel> resolved_;
     std::unordered_map<std::string, Image> textures_;  // item textures, first animation frame
     std::optional<EntityPart> chestModel_;  // the game's chest model ("minecraft:chest#main"), read the first time a chest icon is made
     bool chestModelTried_ = false;
@@ -210,7 +217,8 @@ private:
     std::mutex queueMutex_;
     std::condition_variable wake_;
     std::condition_variable idle_;
-    std::deque<Queued> queue_;
+    std::deque<Queued> queue_;     // prefetched rows
+    std::deque<Queued> urgent_;    // pictures the screen is asking for right now
     std::unordered_set<std::string> queued_;  // asked for and not yet in ready_
     std::unordered_map<std::string, Image> ready_;
     bool busy_ = false;

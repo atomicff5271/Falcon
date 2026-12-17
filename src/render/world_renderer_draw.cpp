@@ -294,22 +294,21 @@ void WorldRenderer::render(const Camera& camera, int framebufferWidth, int frame
         }
         models_.uploadPending();  // pictures the workers have loaded since the last frame
         models_.bindTextures(0);
-        gl::Uniform1i(uTex_, 0);
-        // The carried light (texture unit 1), relative to the camera like every position in the shader.
-        gl::ActiveTexture(gl::TEXTURE1);
+        // The carried light (texture unit 8), relative to the camera like every position in the shader.
+        gl::ActiveTexture(gl::TEXTURE0 + 8);
         gl::BindTexture(gl::TEXTURE_3D, heldLightTex_);
         gl::ActiveTexture(gl::TEXTURE0);
-        gl::Uniform1i(uHeldLight_, 1);
+        gl::Uniform1i(uHeldLight_, 8);
         gl::Uniform1f(uHeldOn_, heldLightLevel_ > 0 ? 1.0f : 0.0f);
         gl::Uniform3f(uHeldOrigin_, static_cast<float>(heldLightX_ - kHeldLightSize / 2 - camera.x), static_cast<float>(heldLightY_ - kHeldLightSize / 2 - camera.y),
                       static_cast<float>(heldLightZ_ - kHeldLightSize / 2 - camera.z));
 
-        // The light map picture (texture unit 2); made again only when the Brightness option changed.
+        // The light map picture (texture unit 9); made again only when the Brightness option changed.
         if (lightmapStale()) updateLightmap();
-        gl::ActiveTexture(gl::TEXTURE0 + 2);
+        gl::ActiveTexture(gl::TEXTURE0 + 9);
         gl::BindTexture(gl::TEXTURE_2D, lightmapTex_);
         gl::ActiveTexture(gl::TEXTURE0);
-        gl::Uniform1i(uLightmap_, 2);
+        gl::Uniform1i(uLightmap_, 9);
         gl::Uniform1f(uInstanced_, 0.0f);
         gl::Uniform1f(uAlphaCut_, 0.0f);
         gl::Uniform1f(uGamma_, brightness_);
@@ -683,7 +682,7 @@ void WorldRenderer::render(const Camera& camera, int framebufferWidth, int frame
             };
             const bool gamePass = (precipOn && !packWeather) || (boltOn && !packBolt);
             if (gamePass) {
-                sprites_.begin(viewProj, fogColor, fogRange, precipOn || (boltOn && weatherTexture.id() != 0) ? weatherTexture : cloudTexture_, &models_.pictures(), lightmapTex_);
+                sprites_.begin(viewProj, fogColor, fogRange, precipOn || (boltOn && weatherTexture.id() != 0) ? weatherTexture : cloudTexture_, &models_, lightmapTex_);
             }
             if (precipOn) {  // the drops (or the flakes) round the player, out to the Weather Radius: thin streaks that fall, each in its own place
                 const auto hash = [](unsigned n) {
@@ -979,7 +978,7 @@ void WorldRenderer::updateLightmap() {
             texel[3] = 1.0f;
         }
     }
-    gl::ActiveTexture(gl::TEXTURE0 + 2);
+    gl::ActiveTexture(gl::TEXTURE0 + 9);
     gl::BindTexture(gl::TEXTURE_2D, lightmapTex_);
     gl::TexImage2D(gl::TEXTURE_2D, 0, static_cast<gl::GLint>(gl::RGBA16F), 16, 16, 0, gl::RGBA, gl::FLOAT, texels);
     gl::ActiveTexture(gl::TEXTURE0);
@@ -1420,14 +1419,16 @@ void WorldRenderer::drawHeld(const Matrix4f& mvp, const Matrix4f& model, IrisObj
     gl::Uniform1f(uGamma_, brightness_);
     gl::Uniform1f(uAlphaCut_, 0.1f);
     models_.bindTextures(0);
-    gl::Uniform1i(uTex_, 0);
-    gl::Uniform1i(uHeldLight_, 1);      // (the sampler must not share unit 0 with the block textures, used or not)
+    gl::ActiveTexture(gl::TEXTURE0 + 8);
+    gl::BindTexture(gl::TEXTURE_3D, heldLightTex_);
+    gl::ActiveTexture(gl::TEXTURE0);
+    gl::Uniform1i(uHeldLight_, 8);      // (the sampler must not share unit 0 with the block textures, used or not)
     gl::Uniform1f(uHeldOn_, 0.0f);      // the held item is lit by its own vertices, not by the volume (its positions are model space)
     if (lightmapStale()) updateLightmap();
-    gl::ActiveTexture(gl::TEXTURE0 + 2);
+    gl::ActiveTexture(gl::TEXTURE0 + 9);
     gl::BindTexture(gl::TEXTURE_2D, lightmapTex_);
     gl::ActiveTexture(gl::TEXTURE0);
-    gl::Uniform1i(uLightmap_, 2);
+    gl::Uniform1i(uLightmap_, 9);
     gl::Uniform1f(uInstanced_, 0.0f);
     gl::BufferData(gl::ARRAY_BUFFER, static_cast<gl::GLsizeiptr>(quads * 4 * sizeof(MeshVertex)), vertices.data(), gl::STREAM_DRAW);
     gl::DrawElements(gl::TRIANGLES, static_cast<gl::GLsizei>(quads * 6), gl::UNSIGNED_INT, nullptr);

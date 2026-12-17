@@ -2,7 +2,7 @@
 
 #include "falcon/gfx/shader.hpp"
 #include "falcon/gfx/texture.hpp"
-#include "falcon/gfx/texture_array.hpp"
+#include "falcon/render/block_models.hpp"
 #include "falcon/render/camera.hpp"
 
 #include <array>
@@ -31,7 +31,7 @@ public:
     // One frame: `viewProj` for the camera, the world's fog, the plain picture (the clouds, the rain: whatever is not a block picture), the block pictures a particle's bits come
     // from, and the light map. Nothing is drawn while `quads` is empty. `fullbright` draws every quad at its own brightness, with the sky light of the light map left out: the
     // particles of the particle engine carry their own light of the block they are in, worked out on the CPU exactly as vanilla's Particle.getLightColor does.
-    void begin(const Matrix4f& viewProj, const std::array<float, 3>& fogColor, const std::array<float, 2>& fogRange, const Texture2D& picture, const TextureArray2D* blockPictures,
+    void begin(const Matrix4f& viewProj, const std::array<float, 3>& fogColor, const std::array<float, 2>& fogRange, const Texture2D& picture, const BlockModels* blockModels,
                gl::GLuint lightmap, bool fullbright = false);
     // A quad: its four corners in order round it (in the world, relative to the camera), the picture's corners, the tint, how opaque it is, and either the plain picture or
     // `layer` of the block pictures (a block's own bits).
@@ -58,7 +58,8 @@ private:
     ShaderProgram shader_;
     gl::GLuint vao_ = 0, vbo_ = 0;
     gl::GLsizeiptr capacity_ = 0;  // bytes the buffer holds
-    gl::GLint uViewProj_ = -1, uFogColor_ = -1, uFogRange_ = -1, uPicture_ = -1, uPictures_ = -1, uLightmap_ = -1, uFullbright_ = -1;
+    gl::GLint uViewProj_ = -1, uFogColor_ = -1, uFogRange_ = -1, uPicture_ = -1, uLightmap_ = -1, uFullbright_ = -1;
+    std::array<gl::GLint, BlockModels::kMaxPages> uPictures_{};
     std::vector<Vertex> vertices_;
 };
 

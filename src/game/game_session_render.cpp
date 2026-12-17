@@ -337,7 +337,7 @@ void GameSession::renderWorld(int framebufferWidth, int framebufferHeight) {
     if (ready_) {
         particles_.setBrightness(effectiveGamma());
         const std::array<double, 3> camPos = {cam.x, cam.y, cam.z};
-        particles_.render(renderer_.viewProjection(), camPos, cameraFogColor, cameraFogRange, models_.pictures(), renderer_.lightmapTexture(), static_cast<float>(partialTick_));
+        particles_.render(renderer_.viewProjection(), camPos, cameraFogColor, cameraFogRange, models_, renderer_.lightmapTexture(), static_cast<float>(partialTick_));
     }
     if (ready_ && target_) renderer_.drawSelection(cam, framebufferWidth, framebufferHeight, target_->x, target_->y, target_->z);
     if (ready_ && digPos_ && destroyStage(digProgress_) >= 0) renderer_.drawBreakOverlay(cam, framebufferWidth, framebufferHeight, (*digPos_)[0], (*digPos_)[1], (*digPos_)[2], destroyStage(digProgress_));

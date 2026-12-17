@@ -33,7 +33,7 @@ namespace falcon {
 
 class Level;
 class ResourceManager;
-class TextureArray2D;
+class BlockModels;
 
 // One particle, in the shape the game's Particle has: where it is, how it moves, how long it lives, what it looks like and how it is lit.
 struct Particle {
@@ -183,10 +183,10 @@ public:
     // is what a colliding particle lands on (null: it falls through everything).
     void tick(const Level* level);
     // Draws the batch as the camera sees it, `partialTick` of the way into the next tick (the frame is drawn between this tick and that one). Sorted back to front,
-    // blended over the world (which must already be drawn), tested against its depth, one pass per blend mode. `blockPictures` is the world's block texture array
+    // blended over the world (which must already be drawn), tested against its depth, one pass per blend mode. `blockModels` is the world's block texture set
     // (a broken block's bits) and `lightmap` the world's light map (a full bright particle never samples it, but the program binds it either way).
     void render(const Matrix4f& viewProj, const std::array<double, 3>& cameraPosition, const std::array<float, 3>& fogColor, const std::array<float, 2>& fogRange,
-                const TextureArray2D& blockPictures, gl::GLuint lightmap, float partialTick);
+                const BlockModels& blockModels, gl::GLuint lightmap, float partialTick);
 
     void clear() { particles_.clear(); }
     [[nodiscard]] std::size_t count() const { return particles_.size(); }

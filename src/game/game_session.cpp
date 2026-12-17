@@ -206,6 +206,18 @@ GameSession::GameSession(ScreenServices& services, const ResourceManager& resour
       // take jobs: all but one while loading, all but two while playing, and every core for the test.
       renderer_(models_, info.seed, info.style, std::clamp(everyCore(), 3u, 32u), overworld_) {
     falcon::log::line("chunk workers: %u of %u logical processors (%u while loading, %u for LODs)\n", workerCount(), logicalCores(), loadWorkerCount(), lodWorkerCount());
+    {   // OpenGL 3.1 and the first Intel HD Graphics generation share system memory and stall on thousands of chunks:
+        // keep their render distance at a size that fits the vertex arena and the main thread's frame budget.
+        std::string rendererName;
+        if (const auto* name = gl::GetString(gl::RENDERER)) rendererName = reinterpret_cast<const char*>(name);
+        const bool oldContext = gl::contextMajor > 0 && !gl::contextAtLeast(3, 2);
+        const bool smallIntel = rendererName.find("HD Graphics 3000") != std::string::npos || rendererName.find("HD Graphics 2000") != std::string::npos;
+        renderDistanceCap_ = (oldContext || smallIntel) ? 12 : kMaxRenderDistance;
+        if (services_.options.renderDistance > renderDistanceCap_) {
+            falcon::log::line("render distance %d is above the safe limit of %d chunks for %s; using %d\n", services_.options.renderDistance, renderDistanceCap_,
+                              rendererName.empty() ? "this graphics device" : rendererName.c_str(), renderDistanceCap_);
+        }
+    }
     // The particles of this world: their pictures come out of the game's own assets (particles/<name>.json and textures/particle/), and the light of the block a
     // particle is in is the world's own, a torch in the hand included - the same one the entities round it are drawn with.
     particles_.init();
@@ -718,7 +730,7 @@ void GameSession::save() {
     falcon::log::line("saved the world: %zu edited blocks in %zu chunks\n", edits_->size(), edits_->chunkCount());
 }
 
-int GameSession::renderDistance() const { return std::clamp(services_.options.renderDistance, kMinRenderDistance, kMaxRenderDistance); }
+int GameSession::renderDistance() const { return std::min(std::clamp(services_.options.renderDistance, kMinRenderDistance, kMaxRenderDistance), renderDistanceCap_); }
 
 std::string GameSession::describe() const {
     static const char* const kModes[] = {"survival", "creative", "adventure", "spectator"};

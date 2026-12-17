@@ -1430,6 +1430,7 @@ private:
     std::mt19937 tradeRandom_{std::random_device{}()};  // the offers a villager draws when it levels up
     double placeCooldown_ = 0.0;
     double fps_ = 0.0;
+    int renderDistanceCap_ = kMaxRenderDistance;  // 12 on old OpenGL 3.1 / Intel HD 2000-3000 class GPUs (huge chunk loads stall them)
     double renderLogAge_ = 0.0;  // seconds since the log last said how the world draws (every ten while a world is open)
     double frameMillis_ = 0.0;
     double cpuMillis_ = 0.0;

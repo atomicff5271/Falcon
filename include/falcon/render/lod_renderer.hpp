@@ -272,7 +272,8 @@ private:
     BlockModels& models_;
     LodTextures textures_;
     ShaderProgram program_;
-    gl::GLint uViewProj_ = -1, uOffset_ = -1, uCell_ = -1, uFogColor_ = -1, uFogRange_ = -1, uEnvFog_ = -1, uTex_ = -1, uLightmap_ = -1, uHoleOrigin_ = -1, uHoleRadius2_ = -1;
+    gl::GLint uViewProj_ = -1, uOffset_ = -1, uCell_ = -1, uFogColor_ = -1, uFogRange_ = -1, uEnvFog_ = -1, uLightmap_ = -1, uHoleOrigin_ = -1, uHoleRadius2_ = -1;
+    std::array<gl::GLint, BlockModels::kMaxPages> uTex_{};
     gl::GLuint vao_ = 0, indexBuffer_ = 0;
     // The vertices of every tile sit in a few big buffers (a buffer for each tile would be thousands of allocations).
     static constexpr std::uint32_t kVerticesPerBuffer = 1u << 20;

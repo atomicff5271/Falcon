@@ -15,6 +15,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <iterator>
 #include <optional>
 #include <string>
 
@@ -97,7 +98,26 @@ in vec3 vTint;
 in vec2 vLight;
 in vec3 vPos;
 in float vDist;
-uniform sampler2DArray uTex;
+uniform sampler2DArray uTex0;        // the block pictures, in pages of 256 layers (OpenGL 3.1 allows at most 256)
+uniform sampler2DArray uTex1;
+uniform sampler2DArray uTex2;
+uniform sampler2DArray uTex3;
+uniform sampler2DArray uTex4;
+uniform sampler2DArray uTex5;
+uniform sampler2DArray uTex6;
+uniform sampler2DArray uTex7;
+vec4 blockTexture(float layer, vec2 uv) {
+    int page = int(floor(layer * (1.0 / 256.0) + 0.0001));
+    float local = layer - float(page * 256);
+    if (page == 0) return texture(uTex0, vec3(uv, local));
+    if (page == 1) return texture(uTex1, vec3(uv, local));
+    if (page == 2) return texture(uTex2, vec3(uv, local));
+    if (page == 3) return texture(uTex3, vec3(uv, local));
+    if (page == 4) return texture(uTex4, vec3(uv, local));
+    if (page == 5) return texture(uTex5, vec3(uv, local));
+    if (page == 6) return texture(uTex6, vec3(uv, local));
+    return texture(uTex7, vec3(uv, local));
+}
 uniform vec3 uFogColor;
 uniform vec2 uFogRange;               // the render distance's fog: start, end (distance from the camera)
 uniform vec2 uEnvFog;                 // the fog of the medium the eyes are in (water): start, end; far away when there is none
@@ -143,7 +163,7 @@ vec3 faceNormal(int f) {
 #endif
 out vec4 frag;
 void main() {
-    vec4 c = texture(uTex, vec3(vUv, vLayer));
+    vec4 c = blockTexture(vLayer, vUv);
     if (c.a < uAlphaCut) discard;
     float blockLight = vLight.y;
     if (uHeldOn > 0.5) {
@@ -369,13 +389,17 @@ WorldRenderer::WorldRenderer(BlockModels& models, std::int64_t seed, TerrainStyl
     uAlphaCut_ = world_.uniform("uAlphaCut");
     uGamma_ = world_.uniform("uGamma");
     uFade_ = world_.uniform("uFade");
-    uTex_ = world_.uniform("uTex");
+    world_.use();
+    for (int i = 0; i < BlockModels::kMaxPages; ++i) {
+        const std::string name = "uTex" + std::to_string(i);
+        gl::Uniform1i(world_.uniform(name.c_str()), i);
+    }
+    gl::Uniform1i(uHeldLight_ = world_.uniform("uHeldLight"), 8);
+    gl::Uniform1i(uLightmap_ = world_.uniform("uLightmap"), 9);
     uEnvFog_ = world_.uniform("uEnvFog");
-    uHeldLight_ = world_.uniform("uHeldLight");
     uHeldOrigin_ = world_.uniform("uHeldOrigin");
     uHeldOn_ = world_.uniform("uHeldOn");
     uInstanced_ = world_.uniform("uInstanced");
-    uLightmap_ = world_.uniform("uLightmap");
     skyForward_ = sky_.uniform("uForward");
     skyRight_ = sky_.uniform("uRight");
     skyUp_ = sky_.uniform("uUp");
@@ -443,7 +467,7 @@ WorldRenderer::WorldRenderer(BlockModels& models, std::int64_t seed, TerrainStyl
     gl::BindVertexArray(0);
 
     // The shared vertex arena: one buffer, one vertex array. Start at 2M vertices (40 MB) for low RAM usage;
-    // it grows in 2M chunks as needed (growing copies the buffer, a brief stall). This is much friendlier to low-end GPUs.
+    // it grows in 2M chunks as needed and freed ranges are reused in place (see arenaAllocate).
     arenaCapacity_ = 2u * 1024u * 1024u;
     gl::GenBuffers(1, &arenaBuffer_);
     gl::BindBuffer(gl::ARRAY_BUFFER, arenaBuffer_);
@@ -474,7 +498,7 @@ WorldRenderer::WorldRenderer(BlockModels& models, std::int64_t seed, TerrainStyl
     // The light the player carries: a 32 x 32 x 32 volume of light levels, one byte (level * 17) per block.
     heldLightVolume_.assign(static_cast<std::size_t>(kHeldLightSize) * kHeldLightSize * kHeldLightSize, 0);
     gl::GenTextures(1, &heldLightTex_);
-    gl::ActiveTexture(gl::TEXTURE1);
+    gl::ActiveTexture(gl::TEXTURE0 + 8);
     gl::BindTexture(gl::TEXTURE_3D, heldLightTex_);
     gl::TexParameteri(gl::TEXTURE_3D, gl::TEXTURE_MIN_FILTER, static_cast<gl::GLint>(gl::LINEAR));
     gl::TexParameteri(gl::TEXTURE_3D, gl::TEXTURE_MAG_FILTER, static_cast<gl::GLint>(gl::LINEAR));
@@ -487,9 +511,9 @@ WorldRenderer::WorldRenderer(BlockModels& models, std::int64_t seed, TerrainStyl
 
     gl::GenQueries(3, queries_);
 
-    // The light map as a picture (texture unit 2): sky light across, block light down.
+    // The light map as a picture (texture unit 9): sky light across, block light down.
     gl::GenTextures(1, &lightmapTex_);
-    gl::ActiveTexture(gl::TEXTURE0 + 2);
+    gl::ActiveTexture(gl::TEXTURE0 + 9);
     gl::BindTexture(gl::TEXTURE_2D, lightmapTex_);
     gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_MIN_FILTER, static_cast<gl::GLint>(gl::LINEAR));
     gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_MAG_FILTER, static_cast<gl::GLint>(gl::LINEAR));
@@ -534,7 +558,8 @@ WorldRenderer::~WorldRenderer() {
     // first, but be explicit that queued work is dropped.
     pool_.clear();
     for (auto& [key, section] : sections_) destroySection(section);
-    gl::DeleteBuffers(1, &arenaBuffer_);
+    if (arenaBuffer_ != 0) gl::DeleteBuffers(1, &arenaBuffer_);
+    if (idArenaBuffer_ != 0) gl::DeleteBuffers(1, &idArenaBuffer_);
     if (stagingBuffer_ != 0) gl::DeleteBuffers(1, &stagingBuffer_);
     gl::DeleteVertexArrays(1, &arenaVao_);
     gl::DeleteBuffers(1, &indexBuffer_);
@@ -584,17 +609,7 @@ void WorldRenderer::ensurePackCelestial() {
     }
 }
 
-void WorldRenderer::setBlockTextureMipmaps(int levels) {
-    const int wanted = std::clamp(levels, 0, 4);
-    if (wanted == blockMipLevels_) return;
-    blockMipLevels_ = wanted;
-    const gl::GLuint id = models_.pictures().id();
-    if (id == 0) return;
-    gl::ActiveTexture(gl::TEXTURE0);
-    gl::BindTexture(gl::TEXTURE_2D_ARRAY, id);
-    gl::TexParameteri(gl::TEXTURE_2D_ARRAY, gl::TEXTURE_MAX_LEVEL, wanted);
-    gl::TexParameteri(gl::TEXTURE_2D_ARRAY, gl::TEXTURE_MIN_FILTER, wanted > 0 ? gl::NEAREST_MIPMAP_LINEAR : gl::NEAREST);
-}
+void WorldRenderer::setBlockTextureMipmaps(int levels) { models_.setMipLevels(levels); }
 
 void WorldRenderer::setSkyElements(bool sky, bool sun, bool moon, bool stars) {
     skyVisible_ = sky;
@@ -628,6 +643,8 @@ void WorldRenderer::setupArenaVao() {
             gl::BindBuffer(gl::ARRAY_BUFFER, idArenaBuffer_);
             gl::EnableVertexAttribArray(7);
             gl::VertexAttribPointer(7, 1, gl::UNSIGNED_SHORT, 0, static_cast<gl::GLsizei>(sizeof(std::uint16_t)), nullptr);
+        } else {
+            gl::DisableVertexAttribArray(7);
         }
         if (instanced) {
             // The section's place, one per command (its base instance picks it): a three-float attribute that advances per instance.
@@ -665,68 +682,25 @@ void WorldRenderer::drawArenaElements(gl::GLsizei count, gl::GLint baseVertex) {
     gl::DrawElements(gl::TRIANGLES, count, gl::UNSIGNED_INT, nullptr);
 }
 
-// Packs the live sections to the front of the arena (into a fresh buffer of the same size), reclaiming the dead space left by
-// sections that were removed or re-meshed smaller.
-void WorldRenderer::arenaCompact(std::size_t newCapacity) {
-    if (newCapacity == 0) newCapacity = arenaCapacity_;
-    std::vector<GpuSection*> live;
-    live.reserve(sections_.size());
-    for (auto& [key, section] : sections_) {
-        if (section.arenaVerts > 0) live.push_back(&section);
-    }
-    std::sort(live.begin(), live.end(), [](const GpuSection* a, const GpuSection* b) { return a->arenaBase < b->arenaBase; });
-    gl::GLuint packed = 0;
-    gl::GenBuffers(1, &packed);
-    gl::BindBuffer(gl::COPY_WRITE_BUFFER, packed);
-    gl::BufferData(gl::COPY_WRITE_BUFFER, static_cast<gl::GLsizeiptr>(newCapacity * sizeof(MeshVertex)), nullptr, gl::DYNAMIC_DRAW);
-    arenaCapacity_ = newCapacity;
-    std::vector<std::uint32_t> oldBase;
-    oldBase.reserve(live.size());
-    for (GpuSection* s : live) oldBase.push_back(s->arenaBase);
-    gl::BindBuffer(gl::COPY_READ_BUFFER, arenaBuffer_);
-    std::uint32_t at = 0;
-    for (GpuSection* s : live) {
-        gl::CopyBufferSubData(gl::COPY_READ_BUFFER, gl::COPY_WRITE_BUFFER, static_cast<gl::GLintptr>(s->arenaBase) * sizeof(MeshVertex),
-                              static_cast<gl::GLintptr>(at) * sizeof(MeshVertex), static_cast<gl::GLsizeiptr>(s->arenaVerts) * sizeof(MeshVertex));
-        s->arenaBase = at;
-        at += s->arenaVerts;
-    }
-    gl::DeleteBuffers(1, &arenaBuffer_);
-    arenaBuffer_ = packed;
-    if (idArenaBuffer_ != 0) {  // the pack's ids follow the same sections to the same places
-        gl::GLuint packedId = 0;
-        gl::GenBuffers(1, &packedId);
-        gl::BindBuffer(gl::COPY_WRITE_BUFFER, packedId);
-        gl::BufferData(gl::COPY_WRITE_BUFFER, static_cast<gl::GLsizeiptr>(newCapacity * sizeof(std::uint16_t)), nullptr, gl::DYNAMIC_DRAW);
-        gl::BindBuffer(gl::COPY_READ_BUFFER, idArenaBuffer_);
-        std::uint32_t idAt = 0;
-        for (std::size_t i = 0; i < live.size(); ++i) {
-            gl::CopyBufferSubData(gl::COPY_READ_BUFFER, gl::COPY_WRITE_BUFFER, static_cast<gl::GLintptr>(oldBase[i] * sizeof(std::uint16_t)),
-                                  static_cast<gl::GLintptr>(idAt * sizeof(std::uint16_t)), static_cast<gl::GLsizeiptr>(live[i]->arenaVerts * sizeof(std::uint16_t)));
-            idAt += live[i]->arenaVerts;
-        }
+// The shared vertex arena: one buffer, one vertex array. Freed section ranges are coalesced and reused in place, so
+// remeshing and unloading never copy the whole buffer on the main thread. The buffer starts at 2M vertices (40 MB) and only
+// grows when no freed range can hold a new section.
+void WorldRenderer::arenaReset() {
+    constexpr std::size_t kInitial = 2u * 1024u * 1024u;
+    arenaCapacity_ = kInitial;
+    gl::GLuint fresh = 0;
+    gl::GenBuffers(1, &fresh);
+    gl::BindBuffer(gl::ARRAY_BUFFER, fresh);
+    gl::BufferData(gl::ARRAY_BUFFER, static_cast<gl::GLsizeiptr>(arenaCapacity_ * sizeof(MeshVertex)), nullptr, gl::DYNAMIC_DRAW);
+    if (arenaBuffer_ != 0) gl::DeleteBuffers(1, &arenaBuffer_);
+    arenaBuffer_ = fresh;
+    if (idArenaBuffer_ != 0) {
         gl::DeleteBuffers(1, &idArenaBuffer_);
-        idArenaBuffer_ = packedId;
+        idArenaBuffer_ = 0;
     }
-    arenaUsed_ = at;
-    arenaDead_ = 0;
-    setupArenaVao();  // the VAO must point at the new buffer
-}
-
-// Gives the memory of the buffer back when the world got much smaller (a lower render distance, or the player moved on): the driver
-// keeps the whole buffer in system memory as well, so a buffer that stays at its largest size keeps all that RAM for nothing.
-void WorldRenderer::arenaMaybeShrink() {
-    constexpr std::size_t kStep = 2u * 1024u * 1024u;  // vertices: 40 MB
-    constexpr std::size_t kMinimum = 2u * 1024u * 1024u;  // match initial size
-    if (arenaCapacity_ <= kMinimum || arenaUsed_ < arenaDead_) return;
-    const std::size_t live = arenaUsed_ - arenaDead_;
-    if (live * 3 > arenaCapacity_ * 2) return;  // still more than 2/3 full: leave it (was 1/2)
-    std::size_t target = (live + live / 4 + kStep - 1) / kStep * kStep;  // a quarter of room to grow into
-    target = std::max(target, kMinimum);
-    if (target >= arenaCapacity_) return;
-    falcon::log::line("mesh buffer shrunk from %zu MB to %zu MB (%zu MB of meshes in use)\n", arenaCapacity_ * sizeof(MeshVertex) >> 20, target * sizeof(MeshVertex) >> 20,
-                live * sizeof(MeshVertex) >> 20);
-    arenaCompact(target);
+    arenaUsed_ = 0;
+    arenaFree_.clear();
+    setupArenaVao();
 }
 
 void WorldRenderer::arenaGrow(std::size_t needed) {
@@ -757,21 +731,46 @@ void WorldRenderer::arenaGrow(std::size_t needed) {
     setupArenaVao();
 }
 
-// A bump allocator with compaction: sections are placed at the end; freed space is reclaimed in bulk when enough has piled up.
+// First fit in the coalesced freed ranges; otherwise bump the high-water mark, growing the buffer only when the tail is full.
 std::uint32_t WorldRenderer::arenaAllocate(std::uint32_t verts) {
-    if (arenaUsed_ + verts > arenaCapacity_) {
-        // Reclaim dead space first if there is a worthwhile amount; only grow if that is still not enough.
-        if (arenaDead_ * 3 > arenaCapacity_) arenaCompact();
-        if (arenaUsed_ + verts > arenaCapacity_) arenaGrow(verts);
+    if (verts == 0) return 0;
+    for (auto it = arenaFree_.begin(); it != arenaFree_.end(); ++it) {
+        if (it->second < verts) continue;
+        const std::uint32_t base = it->first;
+        const std::uint32_t rest = it->second - verts;
+        arenaFree_.erase(it);
+        if (rest > 0) arenaFree_.emplace(base + verts, rest);
+        return base;
     }
+    if (arenaUsed_ + verts > arenaCapacity_) arenaGrow(verts);
     const std::uint32_t base = static_cast<std::uint32_t>(arenaUsed_);
     arenaUsed_ += verts;
     return base;
 }
 
 void WorldRenderer::arenaFree(std::uint32_t base, std::uint32_t verts) {
-    (void)base;
-    arenaDead_ += verts;
+    if (verts == 0) return;
+    // Merge with the range before and the range after this hole.
+    auto it = arenaFree_.lower_bound(base);
+    if (it != arenaFree_.begin()) {
+        auto prev = std::prev(it);
+        if (prev->first + prev->second == base) {
+            base = prev->first;
+            verts += prev->second;
+            arenaFree_.erase(prev);
+        }
+    }
+    it = arenaFree_.lower_bound(base);
+    if (it != arenaFree_.end()) {
+        if (it->first == base) {  // (a range was already free at exactly this base)
+            verts += it->second;
+            it = arenaFree_.erase(it);
+        } else if (base + verts == it->first) {
+            verts += it->second;
+            arenaFree_.erase(it);
+        }
+    }
+    arenaFree_.emplace(base, verts);
 }
 
 void WorldRenderer::destroySection(GpuSection& section) {
@@ -1000,7 +999,7 @@ void WorldRenderer::setCarriedLight(int x, int y, int z, int level) {
     constexpr int n = kHeldLightSize;
     computeCarriedLight(level_, x, y, z, level, n, heldLightVolume_);
     for (std::uint8_t& v : heldLightVolume_) v = static_cast<std::uint8_t>(v * 17);  // 0..15 -> 0..255: the scale of a vertex's block light
-    gl::ActiveTexture(gl::TEXTURE1);
+    gl::ActiveTexture(gl::TEXTURE0 + 8);
     gl::BindTexture(gl::TEXTURE_3D, heldLightTex_);
     gl::TexSubImage3D(gl::TEXTURE_3D, 0, 0, 0, 0, n, n, n, gl::RED, gl::UNSIGNED_BYTE, heldLightVolume_.data());
     gl::ActiveTexture(gl::TEXTURE0);
@@ -1302,38 +1301,49 @@ void WorldRenderer::update(double playerX, double playerZ, int renderDistance, d
     lastChunkZ_ = pcz;
     lastRadius_ = renderDistance;
 
-    // Chunks the workers finished.
+    const bool loading = uploadBudgetMs > 2.0;  // (the session gives a longer budget while the loading screen is up)
+    const auto frameStart = std::chrono::steady_clock::now();
+    const auto overBudget = [&](double ms) {
+        return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - frameStart).count() >= ms;
+    };
+    // Chunks the workers finished: a bounded batch a frame, so a flood of fast chunks never stalls the main thread.
     static long fillAsked = 0, fillDone = 0, fillRead = 0;                    // (the LOD fill's counters and speed log, below)
     static auto fillStarted = std::chrono::steady_clock::now(), fillLogged = fillStarted;
-    std::vector<ChunkResult> done;
-    {
-        std::lock_guard<std::mutex> lock(resultsMutex_);
-        done.swap(chunkResults_);
-    }
-    for (ChunkResult& r : done) {
+    const int chunkLimit = loading ? 64 : 12;
+    int chunkProcessed = 0;
+    for (;;) {
+        ChunkResult r;
+        {
+            std::lock_guard<std::mutex> lock(resultsMutex_);
+            if (chunkResults_.empty()) break;
+            r = std::move(chunkResults_.front());
+            chunkResults_.pop_front();
+        }
+        ++chunkProcessed;
         chunkRequested_.erase(r.pos);
         if (r.chunk == nullptr) {
             if (lodFill_.erase(r.pos) > 0) ++fillDone;  // (a fill chunk the worker dropped counts as done)
-            continue;  // dropped: the player went elsewhere
+        } else {
+            const int dx = r.pos.x - pcx;
+            const int dz = r.pos.z - pcz;
+            const int stream = streamRadius(renderDistance);
+            if (dx * dx + dz * dz <= stream * stream || inZoom(r.pos, true)) {
+                lodFill_.erase(r.pos);
+                acceptChunk(r.pos, std::move(r.chunk), std::move(r.summary));
+            } else if (lodFill_.erase(r.pos) > 0 && r.summary && lod_ != nullptr) {            // Made for the LODs only: its pictures are resolved (a worker must not touch BlockModels) and the summary goes
+                // straight to the LOD store, which keeps it and trims it by distance. The chunk itself is dropped here, and the
+                // summary is also written to the world's LOD folder, so this chunk is never generated for the LODs again.
+                ++fillDone;
+                resolveLodLayers(*r.summary, models_);
+                lodStore_.write(r.pos, r.summary);  // (before the move: the store keeps the newest copy of the same bytes)
+                lod_->submitRealChunk(r.pos, std::shared_ptr<const worldgen::LodChunkSummary>(std::move(r.summary)));
+            } else if (pipeline_) {
+                // Out of reach now: the chunk goes, and the pipeline may build it again if the player comes back (its terrain and
+                // the passes around it are probably still in the window, so that costs a handful of blocks, not a chunk).
+                pipeline_->forget(r.pos);
+            }
         }
-        const int dx = r.pos.x - pcx;
-        const int dz = r.pos.z - pcz;
-        const int stream = streamRadius(renderDistance);
-        if (dx * dx + dz * dz <= stream * stream || inZoom(r.pos, true)) {
-            lodFill_.erase(r.pos);
-            acceptChunk(r.pos, std::move(r.chunk), std::move(r.summary));
-        } else if (lodFill_.erase(r.pos) > 0 && r.summary && lod_ != nullptr) {            // Made for the LODs only: its pictures are resolved (a worker must not touch BlockModels) and the summary goes
-            // straight to the LOD store, which keeps it and trims it by distance. The chunk itself is dropped here, and the
-            // summary is also written to the world's LOD folder, so this chunk is never generated for the LODs again.
-            ++fillDone;
-            resolveLodLayers(*r.summary, models_);
-            lodStore_.write(r.pos, r.summary);  // (before the move: the store keeps the newest copy of the same bytes)
-            lod_->submitRealChunk(r.pos, std::shared_ptr<const worldgen::LodChunkSummary>(std::move(r.summary)));
-        } else if (pipeline_) {
-            // Out of reach now: the chunk goes, and the pipeline may build it again if the player comes back (its terrain and
-            // the passes around it are probably still in the window, so that costs a handful of blocks, not a chunk).
-            pipeline_->forget(r.pos);
-        }
+        if (chunkProcessed >= chunkLimit || overBudget(loading ? 2.5 : 0.8)) break;
     }
 
     // A server's chunks that came (and the ones it says to forget).
@@ -1355,6 +1365,9 @@ void WorldRenderer::update(double playerX, double playerZ, int renderDistance, d
                     dropSections(old);
                     level_.removeChunk(old);
                 }
+                for (auto& [key, section] : sections_) destroySection(section);
+                sections_.clear();
+                arenaReset();
                 realSummaries_.clear();
                 realDirty_.clear();
                 if (lod_) lod_->clearRealChunks();
@@ -1369,13 +1382,21 @@ void WorldRenderer::update(double playerX, double playerZ, int renderDistance, d
         for (const auto& [pos, patch] : relit) applyServerLight(pos, patch);
     }
 
-    // Light the workers finished.
-    std::vector<LightResult> lit;
-    {
-        std::lock_guard<std::mutex> lock(resultsMutex_);
-        lit.swap(lightResults_);
+    // Light the workers finished: also a bounded batch, so a light result flood cannot pile into one frame.
+    const int lightLimit = loading ? 64 : 16;
+    int lightProcessed = 0;
+    for (;;) {
+        LightResult r;
+        {
+            std::lock_guard<std::mutex> lock(resultsMutex_);
+            if (lightResults_.empty()) break;
+            r = std::move(lightResults_.front());
+            lightResults_.pop_front();
+        }
+        applyLight(std::move(r));
+        ++lightProcessed;
+        if (lightProcessed >= lightLimit || overBudget(loading ? 5.0 : 1.6)) break;
     }
-    for (LightResult& r : lit) applyLight(std::move(r));
 
     // A few real summaries that an edit (or turning the LODs on) made stale are built again each frame: the scan is
     // cheap but not free, and a batch of edits must not make one frame do hundreds of them.
@@ -1572,8 +1593,6 @@ void WorldRenderer::update(double playerX, double playerZ, int renderDistance, d
     if (lodStore_.pendingRegions() > 0) {
         if (auto region = lodStore_.takeRegion()) world::LodStore::writeRegionFile(*region);
     }
-    if (statTick_ % 90 == 0) arenaMaybeShrink();  // (every second or two: after a lower render distance the buffer gets smaller)
-
     // Finished meshes go to the GPU, a few per frame.
     const auto start = std::chrono::steady_clock::now();
     int uploads = 0;
@@ -1648,6 +1667,9 @@ void WorldRenderer::enterDimension(DimensionWorld world) {
         dropSections(pos);
         level_.removeChunk(pos);
     }
+    for (auto& [key, section] : sections_) destroySection(section);
+    sections_.clear();
+    arenaReset();  // every section is gone: give the old dimension's (possibly large) buffer back without copying it
     chunkRequested_.clear();
     // The fill's tiles go with the jobs that were making them (cleared above), so their counter must not keep the next
     // dimension's fill from starting.

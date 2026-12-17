@@ -69,7 +69,26 @@ flat in float vFlat;
 in vec2 vXZ;
 uniform vec2 uHoleOrigin;              // the corner of the chunk the player is in, relative to the camera
 uniform float uHoleRadius2;            // the chunks drawn as chunks: those whose distance (in chunks) from that one is at most this, squared; -1: none
-uniform sampler2DArray uTex;           // the block pictures, mip-mapped: far away a block is its average colour
+uniform sampler2DArray uTex0;          // the block pictures, in pages of 256 layers, mip-mapped: far away a block is its average colour
+uniform sampler2DArray uTex1;
+uniform sampler2DArray uTex2;
+uniform sampler2DArray uTex3;
+uniform sampler2DArray uTex4;
+uniform sampler2DArray uTex5;
+uniform sampler2DArray uTex6;
+uniform sampler2DArray uTex7;
+vec4 blockTexture(float layer, vec2 uv, float bias) {
+    int page = int(floor(layer * (1.0 / 256.0) + 0.0001));
+    float local = layer - float(page * 256);
+    if (page == 0) return texture(uTex0, vec3(uv, local), bias);
+    if (page == 1) return texture(uTex1, vec3(uv, local), bias);
+    if (page == 2) return texture(uTex2, vec3(uv, local), bias);
+    if (page == 3) return texture(uTex3, vec3(uv, local), bias);
+    if (page == 4) return texture(uTex4, vec3(uv, local), bias);
+    if (page == 5) return texture(uTex5, vec3(uv, local), bias);
+    if (page == 6) return texture(uTex6, vec3(uv, local), bias);
+    return texture(uTex7, vec3(uv, local), bias);
+}
 uniform sampler2D uLightmap;           // the world's light map: sky light across, block light down
 uniform vec3 uFogColor;
 uniform vec2 uFogRange;                // the world's fog: start, end (distance from the camera)
@@ -97,7 +116,7 @@ void main() {
     if (underChunks && vFlat < 0.5) discard;
     // One mip level sharper than the hardware would pick: preserves texture definition on distant terrain
     // (The sea's picture is read at its smallest size, 8 levels on: it is one colour, the same near and far.)
-    vec4 t = texture(uTex, vec3(vUv, vLayer), mix(-1.0, 8.0, vFlat));
+    vec4 t = blockTexture(vLayer, vUv, mix(-1.0, 8.0, vFlat));
     vec3 rgb = t.rgb;
     // Foliage cutouts: darken only actual leaf holes (alpha near 0), not translucent water:
     if (t.a < 0.25) rgb *= 0.45;
@@ -413,7 +432,10 @@ LodRenderer::LodRenderer(std::shared_ptr<const worldgen::OverworldGenerator> gen
     uEnvFog_ = program_.uniform("uEnvFog");
     uHoleOrigin_ = program_.uniform("uHoleOrigin");
     uHoleRadius2_ = program_.uniform("uHoleRadius2");
-    uTex_ = program_.uniform("uTex");
+    for (int i = 0; i < BlockModels::kMaxPages; ++i) {
+        const std::string name = "uTex" + std::to_string(i);
+        uTex_[static_cast<std::size_t>(i)] = program_.uniform(name.c_str());
+    }
     uLightmap_ = program_.uniform("uLightmap");
 
     const std::vector<std::uint32_t> indices = makeIndices();
@@ -1375,12 +1397,12 @@ void LodRenderer::render(const Matrix4f& view, float fovDegrees, float aspect, d
     std::sort(draws.begin(), draws.end(), [](const Draw& a, const Draw& b) { return a.tile->buffer < b.tile->buffer; });
 
     program_.use();
-    models_.bindTextures(0);  // the block pictures on unit 0, the light map on unit 2 (as the chunks' shader has them)
-    gl::Uniform1i(uTex_, 0);
-    gl::ActiveTexture(gl::TEXTURE0 + 2);
+    models_.bindTextures(0);  // the block picture pages on units 0..7, the light map on unit 9 (as the chunks' shader has them)
+    for (int i = 0; i < BlockModels::kMaxPages; ++i) gl::Uniform1i(uTex_[static_cast<std::size_t>(i)], i);
+    gl::ActiveTexture(gl::TEXTURE0 + 9);
     gl::BindTexture(gl::TEXTURE_2D, lightmapTexture);
     gl::ActiveTexture(gl::TEXTURE0);
-    gl::Uniform1i(uLightmap_, 2);
+    gl::Uniform1i(uLightmap_, 9);
     gl::UniformMatrix4fv(uViewProj_, 1, 0, viewProj.m.data());
     const auto [fogStart, fogEnd] = fogRange(settings_.radiusChunks, fogNearChunks >= 0 ? fogNearChunks : nearChunks);  // (a zoom's chunks reach further: the haze starts where they end)
     gl::Uniform3f(uFogColor_, fogColor[0], fogColor[1], fogColor[2]);

@@ -8,6 +8,7 @@
 #include <GLFW/glfw3.h>
 
 #include <algorithm>
+#include <string>
 
 namespace falcon {
 namespace {
@@ -146,15 +147,34 @@ void CreativeScreen::drawTab(GuiGraphics& g, const CreativeTab& tab, int mouseX,
 
 void CreativeScreen::drawBackground(GuiGraphics& g, int mouseX, int mouseY) {
     const CreativeTab& selected = logic_->tab();
-    // The pictures of the tabs, then of the items on screen and the next rows are made in the background, so that scrolling and
-    // opening a tab do not stop the game while the files of a few dozen items are read.
+    // The pictures of the tabs, then of the items on screen and a couple of rows ahead are made in the background, so that
+    // scrolling and opening a tab do not stop the game while the files of a few dozen items are read. The range is only
+    // handed over when the tab, the search or the first visible row changes: doing this walk every frame was itself a hitch.
     ItemIcons& icons = session().itemIcons();
-    for (const CreativeTab& tab : tabs_->tabs()) icons.prefetch(tab.icon);
+    if (!prefetchedTabs_) {
+        prefetchedTabs_ = true;
+        for (const CreativeTab& tab : tabs_->tabs()) icons.prefetch(tab.icon);
+    }
     if (!logic_->isInventoryTab()) {
         const std::vector<ItemStack>& items = logic_->picker().items();
-        const int first = std::max(0, logic_->picker().firstRow() - 2) * CreativePickerMenu::kColumns;
-        const int last = std::min(static_cast<int>(items.size()), (logic_->picker().firstRow() + 5 + 5) * CreativePickerMenu::kColumns);
-        for (int i = first; i < last; ++i) icons.prefetch(items[static_cast<std::size_t>(i)]);
+        const int firstRow = logic_->picker().firstRow();
+        if (selected.id != prefetchedTab_ || logic_->searchText() != prefetchedSearch_ || firstRow != prefetchedFirstRow_ ||
+            static_cast<int>(items.size()) != prefetchedItemCount_) {
+            prefetchedTab_ = selected.id;
+            prefetchedSearch_ = logic_->searchText();
+            prefetchedFirstRow_ = firstRow;
+            prefetchedItemCount_ = static_cast<int>(items.size());
+            const int count = static_cast<int>(items.size());
+            const int columns = CreativePickerMenu::kColumns;
+            // Visible rows first (what the screen is about to draw), then two rows ahead.
+            for (int row = 0; row < CreativePickerMenu::kRows + 2; ++row) {
+                const int at = (firstRow + row) * columns;
+                for (int col = 0; col < columns; ++col) {
+                    const int i = at + col;
+                    if (i >= 0 && i < count) icons.prefetch(items[static_cast<std::size_t>(i)]);
+                }
+            }
+        }
     }
     // The tabs that are not open go behind the window, the open one in front of it.
     for (const CreativeTab& tab : tabs_->tabs()) {

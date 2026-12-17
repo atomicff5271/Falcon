@@ -389,7 +389,7 @@ void ParticleSystem::tick(const Level* level) {
 }
 
 void ParticleSystem::render(const Matrix4f& viewProj, const std::array<double, 3>& cameraPosition, const std::array<float, 3>& fogColor,
-                            const std::array<float, 2>& fogRange, const TextureArray2D& blockPictures, gl::GLuint lightmap, float partialTick) {
+                            const std::array<float, 2>& fogRange, const BlockModels& blockModels, gl::GLuint lightmap, float partialTick) {
     if (particles_.empty()) return;
     const float partial = std::clamp(partialTick, 0.0f, 1.0f);
     // Back to front: a particle that is nearer is blended over the one behind it, as the game sorts its list before it draws it.
@@ -406,7 +406,7 @@ void ParticleSystem::render(const Matrix4f& viewProj, const std::array<double, 3
     const std::array<float, 3> right = {viewProj.m[0], viewProj.m[4], viewProj.m[8]};
     const std::array<float, 3> up = {viewProj.m[1], viewProj.m[5], viewProj.m[9]};
     for (const SpriteBlend blend : {SpriteBlend::Alpha, SpriteBlend::Additive}) {
-        sprites_.begin(viewProj, fogColor, fogRange, atlas_, &blockPictures, lightmap, true);
+        sprites_.begin(viewProj, fogColor, fogRange, atlas_, &blockModels, lightmap, true);
         for (const std::uint32_t index : order_) {
             const Particle& p = particles_[index];
             if ((p.blend == Particle::Blend::Additive) != (blend == SpriteBlend::Additive)) continue;

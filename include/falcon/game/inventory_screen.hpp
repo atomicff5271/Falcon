@@ -80,6 +80,12 @@ private:
     std::unique_ptr<CreativeInventory> logic_;
     bool scrolling_ = false;
     bool ignoreChar_ = false;
+    // The range last handed to the icon worker: prefetching happens only when the tab, the search or the visible rows change.
+    bool prefetchedTabs_ = false;
+    std::string prefetchedTab_;
+    std::string prefetchedSearch_;
+    int prefetchedFirstRow_ = -1;
+    int prefetchedItemCount_ = -1;
 };
 
 }  // namespace falcon
