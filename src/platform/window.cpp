@@ -132,22 +132,28 @@ Window::Window(int width, int height, const std::string& title, bool background,
 
     if (handle_ == nullptr) {
         glfwWindowHint(GLFW_CLIENT_API, GLFW_OPENGL_API);
-        glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
-        glfwWindowHint(GLFW_OPENGL_FORWARD_COMPAT, GLFW_TRUE);
         // OpenGL 4.5 first: its multi-draw-indirect lets the world be drawn in a few calls instead of thousands. Everything the game uses is
-        // part of 3.3 core, so a graphics driver that cannot do 4.5 gets a 3.3 context and the game draws sections one by one (FALCON_GL33
-        // asks for that on purpose, to compare the two).
+        // part of 3.3 or older, so a graphics driver that cannot do 4.5 gets a 3.3 context and the game draws sections one by one (FALCON_GL33
+        // asks for that on purpose, to compare the two). An older driver (for example Intel HD 3000, OpenGL 3.1) gets a 3.1 context and the
+        // built-in shaders are translated to GLSL 1.40 by the shader compatibility layer.
         static const bool only33 = std::getenv("FALCON_GL33") != nullptr;
-        for (const auto& [major, minor] : {std::pair<int, int>{4, 5}, std::pair<int, int>{3, 3}}) {
-            if (only33 && major != 3) continue;
+        const auto createContext = [&](int major, int minor, bool core) -> GLFWwindow* {
             glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, major);
             glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, minor);
-            handle_ = glfwCreateWindow(width, height, title.c_str(), nullptr, nullptr);
-            if (handle_ != nullptr) break;
+            glfwWindowHint(GLFW_OPENGL_PROFILE, core ? GLFW_OPENGL_CORE_PROFILE : GLFW_OPENGL_ANY_PROFILE);
+            glfwWindowHint(GLFW_OPENGL_FORWARD_COMPAT, core ? GLFW_TRUE : GLFW_FALSE);
+            return glfwCreateWindow(width, height, title.c_str(), nullptr, nullptr);
+        };
+        if (only33) {
+            handle_ = createContext(3, 3, true);
+        } else {
+            handle_ = createContext(4, 5, true);
+            if (handle_ == nullptr) handle_ = createContext(3, 3, true);
+            if (handle_ == nullptr) handle_ = createContext(3, 1, false);
         }
         if (handle_ == nullptr) {
             glfwTerminate();
-            throw std::runtime_error("failed to create a window with an OpenGL 3.3 core context");
+            throw std::runtime_error("failed to create a window with an OpenGL 3.1 (or newer) context");
         }
     }
     useDarkTitleBar(handle_);  // before the window is first shown, so the title bar never flashes light

@@ -1,4 +1,5 @@
 #include "falcon/gfx/shader_pipeline.hpp"
+#include "falcon/gfx/shader.hpp"
 #include "falcon/shaderpacks/shader_packs.hpp"
 
 #include "falcon/util/log.hpp"
@@ -220,6 +221,10 @@ void ShaderPipeline::setShader(const std::optional<std::string>& fragmentSource,
     error_.clear();
     packName_.clear();
     isIris_ = false;
+    if (!gl::contextAtLeast(3, 3)) {
+        error_ = "shader packs need OpenGL 3.3";
+        return;
+    }
     if (!fragmentSource || fragmentSource->empty()) return;
 
     Pass pass;
@@ -249,6 +254,12 @@ bool ShaderPipeline::setIrisPrograms(const std::vector<IrisProgram>& programs, c
     error_.clear();
     packName_.clear();
     isIris_ = true;
+    if (!gl::contextAtLeast(3, 3)) {
+        isIris_ = false;
+        error_ = "shader packs need OpenGL 3.3";
+        error = error_;
+        return false;
+    }
 
     std::string why;
     if (!iris_.load(programs, name, why)) {
@@ -264,10 +275,14 @@ bool ShaderPipeline::setIrisPrograms(const std::vector<IrisProgram>& programs, c
 
 bool ShaderPipeline::compilePass(Pass& pass, const std::string& vertSource, const std::string& fragSource,
                                  std::string& error) {
-    pass.vertShader = compileShader(gl::VERTEX_SHADER, vertSource, error);
+    ShaderBindings vertexBindings;
+    ShaderBindings fragmentBindings;
+    const std::string vertex = prepareShaderSource(gl::VERTEX_SHADER, vertSource, vertexBindings);
+    const std::string fragment = prepareShaderSource(gl::FRAGMENT_SHADER, fragSource, fragmentBindings);
+    pass.vertShader = compileShader(gl::VERTEX_SHADER, vertex, error);
     if (pass.vertShader == 0) return false;
 
-    pass.fragShader = compileShader(gl::FRAGMENT_SHADER, fragSource, error);
+    pass.fragShader = compileShader(gl::FRAGMENT_SHADER, fragment, error);
     if (pass.fragShader == 0) {
         gl::DeleteShader(pass.vertShader);
         return false;
@@ -276,6 +291,7 @@ bool ShaderPipeline::compilePass(Pass& pass, const std::string& vertSource, cons
     pass.program = gl::CreateProgram();
     gl::AttachShader(pass.program, pass.vertShader);
     gl::AttachShader(pass.program, pass.fragShader);
+    bindShaderLocations(pass.program, vertexBindings, fragmentBindings);
     gl::LinkProgram(pass.program);
     gl::DeleteShader(pass.vertShader);
     gl::DeleteShader(pass.fragShader);

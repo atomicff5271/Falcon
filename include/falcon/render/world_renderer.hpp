@@ -533,6 +533,9 @@ private:
     std::size_t arenaUsed_ = 0;      // bump pointer (vertices), including dead space
     std::size_t arenaDead_ = 0;      // freed vertices not yet reclaimed by a compaction
     void setupArenaVao();
+    // Draws `count` indices from the shared arena at `baseVertex`; falls back to offset vertex pointers when
+    // glDrawElementsBaseVertex (OpenGL 3.2) is not available (OpenGL 3.1).
+    void drawArenaElements(gl::GLsizei count, gl::GLint baseVertex);
     [[nodiscard]] std::uint32_t arenaAllocate(std::uint32_t verts);
     void arenaFree(std::uint32_t base, std::uint32_t verts);
     void arenaCompact(std::size_t newCapacity = 0);  // 0: keep the size

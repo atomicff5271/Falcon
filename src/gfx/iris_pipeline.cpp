@@ -1213,6 +1213,7 @@ void IrisPipeline::endTiming(Timing& timing) {
 
 void IrisPipeline::collectTiming(Timing& timing) {
     if (!timing.pending || timing.query == 0) return;
+    if (gl::GetQueryObjectui64v == nullptr) return;
     gl::GLint available = 0;
     gl::GetQueryObjectiv(timing.query, gl::QUERY_RESULT_AVAILABLE, &available);
     if (available == 0) return;

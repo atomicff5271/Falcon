@@ -97,6 +97,20 @@ jobs:
           echo "game exit code ${PIPESTATUS[0]}"
           ls -l shots
 
+      - name: The game with OpenGL 3.1 compatibility
+        env:
+          LIBGL_ALWAYS_SOFTWARE: '1'
+          MESA_GL_VERSION_OVERRIDE: '3.1'
+          MESA_GLSL_VERSION_OVERRIDE: '140'
+          FALCON_NO_BASE_VERTEX: '1'
+        timeout-minutes: 10
+        run: |
+          set -o pipefail
+          timeout 240 xvfb-run -a -s "-screen 0 1280x800x24" build/Falcon --assets "$RUNNER_TEMP/game/26.4/assets" --data "$RUNNER_TEMP/game/26.4" --game-dir "$RUNNER_TEMP/scratch" \
+            --play "New World" --mute --render-distance 4@0.5 --gamemode creative --cam 96.5,72,73.5,-35,12 --size 854x480 --capture shots/world-gl31.png --capture-after 10 2>&1 | tee gl31.log | tail -60
+          grep -E "OpenGL 3\.1|OpenGL version|graphics API" gl31.log || true
+          ls -l shots/world-gl31.png
+
       - uses: actions/upload-artifact@v4
         if: always()
         with:

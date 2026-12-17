@@ -1402,6 +1402,7 @@ void LodRenderer::render(const Matrix4f& view, float fovDegrees, float aspect, d
         const float rx = static_cast<float>(ox - camX), rz = static_cast<float>(oz - camZ);
         const float ry = static_cast<float>(-camY) - d.bias;
         if (!frustum.mayContain({rx, d.tile->minY + ry, rz}, {rx + size, d.tile->maxY + ry, rz + size})) continue;
+        gl::BindVertexArray(vao_);
         if (d.tile->buffer != bound) {
             bound = d.tile->buffer;
             gl::BindBuffer(gl::ARRAY_BUFFER, buffers_[static_cast<std::size_t>(bound)].id);
@@ -1411,7 +1412,15 @@ void LodRenderer::render(const Matrix4f& view, float fovDegrees, float aspect, d
         gl::Uniform3f(uOffset_, rx, ry, rz);
         gl::Uniform1f(uCell_, static_cast<float>(cellOf(d.key.level)));
         const std::uint32_t quads = d.tile->count / 4;
-        gl::DrawElementsBaseVertex(gl::TRIANGLES, static_cast<gl::GLsizei>(quads * 6), gl::UNSIGNED_INT, nullptr, static_cast<gl::GLint>(d.tile->first));
+        if (gl::drawElementsBaseVertexAvailable()) {
+            gl::DrawElementsBaseVertex(gl::TRIANGLES, static_cast<gl::GLsizei>(quads * 6), gl::UNSIGNED_INT, nullptr, static_cast<gl::GLint>(d.tile->first));
+        } else {
+            // OpenGL 3.1 fallback: move the two attribute pointers to this tile's first vertex.
+            const auto offset = static_cast<std::ptrdiff_t>(d.tile->first) * static_cast<std::ptrdiff_t>(sizeof(Vertex));
+            gl::VertexAttribPointer(0, 4, gl::SHORT, 0, sizeof(Vertex), reinterpret_cast<const void*>(offset));
+            gl::VertexAttribPointer(1, 4, gl::UNSIGNED_BYTE, 1, sizeof(Vertex), reinterpret_cast<const void*>(offset + 8));
+            gl::DrawElements(gl::TRIANGLES, static_cast<gl::GLsizei>(quads * 6), gl::UNSIGNED_INT, nullptr);
+        }
         ++stats_.tilesDrawn;
         stats_.trianglesDrawn += static_cast<long>(quads) * 2;
         if (d.tile->realColumns > 0) {

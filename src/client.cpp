@@ -549,6 +549,11 @@ int Client::run() {
             falcon::log::line("shaders: '%s' needs the OpenGL renderer; the Vulkan one cannot run it\n", id.c_str());
             return;
         }
+        if (!gl::contextAtLeast(3, 3)) {
+            shaderPipeline.clear();
+            falcon::log::line("shaders: shader packs need OpenGL 3.3, this driver has OpenGL %d.%d; drawing without packs\n", gl::contextMajor, gl::contextMinor);
+            return;
+        }
         const ShaderPackInfo* pack = shaderPacks.find(id);
         if (pack == nullptr) {
             shaderPipeline.clear();

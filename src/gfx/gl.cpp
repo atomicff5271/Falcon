@@ -26,7 +26,7 @@ void load() {
     FALCON_GL_FUNCTIONS(FALCON_GL_LOAD)
 #undef FALCON_GL_LOAD
     if (!missing.empty()) {
-        throw std::runtime_error("OpenGL 3.3 is required; missing entry points:" + missing);
+        throw std::runtime_error("OpenGL 3.1 is required; missing entry points:" + missing);
     }
     // The newer entry points are optional: their absence only means the older way of drawing is used.
 #define FALCON_GL_LOAD_OPTIONAL(ret, name, args) name = reinterpret_cast<PFN_##name>(glfwGetProcAddress("gl" #name));
@@ -35,26 +35,37 @@ void load() {
     const char* version = reinterpret_cast<const char*>(GetString(VERSION));
     if (version == nullptr || std::sscanf(version, "%d.%d", &contextMajor, &contextMinor) != 2) {
         contextMajor = 3;
-        contextMinor = 3;
+        contextMinor = 1;
     }
+    if (!contextAtLeast(3, 1)) {
+        throw std::runtime_error(std::string("OpenGL 3.1 is required; this driver reports ") + (version != nullptr ? version : "no version"));
+    }
+}
+
+bool contextAtLeast(int major, int minor) {
+    return contextMajor > major || (contextMajor == major && contextMinor >= minor);
+}
+
+bool drawElementsBaseVertexAvailable() {
+    static const bool forcedOff = std::getenv("FALCON_NO_BASE_VERTEX") != nullptr;
+    return !forcedOff && DrawElementsBaseVertex != nullptr;
 }
 
 bool multiDrawIndirectAvailable() {
     static const bool forcedOff = std::getenv("FALCON_NO_MDI") != nullptr;  // (to compare with the one-call-per-section way of drawing)
-    return !forcedOff && MultiDrawElementsIndirect != nullptr && (contextMajor > 4 || (contextMajor == 4 && contextMinor >= 3));
+    return !forcedOff && MultiDrawElementsIndirect != nullptr && contextAtLeast(4, 3);
 }
 
 bool computeShadersAvailable() {
     static const bool forcedOff = std::getenv("FALCON_NO_COMPUTE") != nullptr;
-    return !forcedOff && DispatchCompute != nullptr && (contextMajor > 4 || (contextMajor == 4 && contextMinor >= 3));
+    return !forcedOff && DispatchCompute != nullptr && MemoryBarrier != nullptr && contextAtLeast(4, 3);
 }
 
 bool vrsAvailable() {
     static const bool forcedOff = std::getenv("FALCON_NO_VRS") != nullptr;
     // VRS requires GL_EXT_shading_rate_image or GL_NV_shading_rate_image
     // Check for the palette function which is part of the extension
-    return !forcedOff && GetShadingRateImagePaletteNV != nullptr &&
-           (contextMajor > 4 || (contextMajor == 4 && contextMinor >= 5));
+    return !forcedOff && GetShadingRateImagePaletteNV != nullptr && contextAtLeast(4, 5);
 }
 
 }  // namespace falcon::gl

@@ -1,7 +1,8 @@
 #pragma once
 
-// Minimal OpenGL 3.3 core loader. Only the entry points the client uses are declared;
-// call falcon::gl::load() once, after a context has been made current.
+// Minimal OpenGL 3.1+ loader. Only the entry points the client uses are declared;
+// call falcon::gl::load() once, after a context has been made current. Entry points
+// added after 3.1 are optional and checked before use.
 
 #include <cstddef>
 
@@ -181,7 +182,6 @@ inline constexpr GLenum DRAW_BUFFERS = 0x8824;  // For glDrawBuffers
     X(void, BufferData, (GLenum, GLsizeiptr, const void*, GLenum))                            \
     X(void, BufferSubData, (GLenum, GLintptr, GLsizeiptr, const void*))                       \
     X(void, CopyBufferSubData, (GLenum, GLenum, GLintptr, GLintptr, GLsizeiptr))              \
-    X(void, MultiDrawElementsBaseVertex, (GLenum, const GLsizei*, GLenum, const void* const*, GLsizei, const GLint*)) \
     X(void, GenVertexArrays, (GLsizei, GLuint*))                                              \
     X(void, DeleteVertexArrays, (GLsizei, const GLuint*))                                     \
     X(void, BindVertexArray, (GLuint))                                                        \
@@ -217,6 +217,8 @@ inline constexpr GLenum DRAW_BUFFERS = 0x8824;  // For glDrawBuffers
     X(void, BlitFramebuffer, (GLint, GLint, GLint, GLint, GLint, GLint, GLint, GLint, GLbitfield, GLenum)) \
     X(GLenum, CheckFramebufferStatus, (GLenum))                                               \
     X(void, UniformMatrix4fv, (GLint, GLsizei, GLboolean, const GLfloat*))                    \
+    X(void, BindAttribLocation, (GLuint, GLuint, const GLchar*))                              \
+    X(void, BindFragDataLocation, (GLuint, GLuint, const GLchar*))                            \
     X(void, DepthFunc, (GLenum))                                                              \
     X(void, DepthMask, (GLboolean))                                                           \
     X(void, DepthRange, (double, double))                                                     \
@@ -229,15 +231,7 @@ inline constexpr GLenum DRAW_BUFFERS = 0x8824;  // For glDrawBuffers
     X(void, DeleteQueries, (GLsizei, const GLuint*))                                          \
     X(void, BeginQuery, (GLenum, GLuint))                                                     \
     X(void, EndQuery, (GLenum))                                                               \
-    X(void, GetQueryObjectui64v, (GLuint, GLenum, GLuint64*))                                 \
     X(void, GetQueryObjectiv, (GLuint, GLenum, GLint*))                                       \
-    X(void, DrawElementsBaseVertex, (GLenum, GLsizei, GLenum, const void*, GLint))            \
-    X(void, VertexAttribDivisor, (GLuint, GLuint))                                            \
-    X(GLsync, FenceSync, (GLenum, GLbitfield))                                                \
-    X(GLenum, ClientWaitSync, (GLsync, GLbitfield, GLuint64))                                 \
-    X(void, DeleteSync, (GLsync))                                                             \
-    X(void, DispatchCompute, (GLuint, GLuint, GLuint))                                        \
-    X(void, MemoryBarrier, (GLbitfield))                                                      \
     X(void, BindBufferBase, (GLenum, GLuint, GLuint))                                         \
     X(void, DrawBuffers, (GLsizei, const GLenum*))
 
@@ -247,8 +241,17 @@ inline constexpr GLenum DRAW_BUFFERS = 0x8824;  // For glDrawBuffers
 FALCON_GL_FUNCTIONS(FALCON_GL_DECLARE)
 #undef FALCON_GL_DECLARE
 
-// Entry points of newer OpenGL versions, loaded when the context has them and used only after checking multiDrawIndirectAvailable().
+// Entry points of newer OpenGL versions (3.2+, 3.3+, 4.3+), loaded when the context has them and used only after checking.
 #define FALCON_GL_OPTIONAL_FUNCTIONS(X) \
+    X(void, MultiDrawElementsBaseVertex, (GLenum, const GLsizei*, GLenum, const void* const*, GLsizei, const GLint*)) \
+    X(void, DrawElementsBaseVertex, (GLenum, GLsizei, GLenum, const void*, GLint)) \
+    X(void, VertexAttribDivisor, (GLuint, GLuint)) \
+    X(void, GetQueryObjectui64v, (GLuint, GLenum, GLuint64*)) \
+    X(GLsync, FenceSync, (GLenum, GLbitfield)) \
+    X(GLenum, ClientWaitSync, (GLsync, GLbitfield, GLuint64)) \
+    X(void, DeleteSync, (GLsync)) \
+    X(void, DispatchCompute, (GLuint, GLuint, GLuint)) \
+    X(void, MemoryBarrier, (GLbitfield)) \
     X(void, MultiDrawElementsIndirect, (GLenum, GLenum, const void*, GLsizei, GLsizei)) \
     X(void, DispatchComputeIndirect, (GLintptr)) \
     X(void, GetShadingRateImagePaletteNV, (GLuint, GLenum*, GLuint*)) \
@@ -265,6 +268,10 @@ FALCON_GL_OPTIONAL_FUNCTIONS(FALCON_GL_DECLARE_OPTIONAL)
 // The version of the current context (set by load()).
 extern int contextMajor;
 extern int contextMinor;
+// True when the current context is at least the requested version.
+[[nodiscard]] bool contextAtLeast(int major, int minor);
+// glDrawElementsBaseVertex (OpenGL 3.2 / GL_ARB_draw_elements_base_vertex): callers have a fallback when absent.
+[[nodiscard]] bool drawElementsBaseVertexAvailable();
 // glMultiDrawElementsIndirect with a base instance per command (OpenGL 4.3): one call draws a whole list of sections.
 [[nodiscard]] bool multiDrawIndirectAvailable();
 // Compute shaders (OpenGL 4.3): for GPU-side terrain/mesh generation.
@@ -272,7 +279,7 @@ extern int contextMinor;
 // Variable Rate Shading (VRS): for reducing shading rate on distant geometry.
 [[nodiscard]] bool vrsAvailable();
 
-// Resolves every entry point. Throws std::runtime_error listing any that are missing.
+// Resolves every entry point. Throws std::runtime_error listing any required 3.1 entry points that are missing.
 void load();
 
 }  // namespace falcon::gl

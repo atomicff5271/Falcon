@@ -22,6 +22,7 @@
 namespace falcon {
 
 void WorldRenderer::measureGpu(bool begin) {
+    if (gl::GetQueryObjectui64v == nullptr) return;  // OpenGL 3.1: timer queries are not available
     if (!gpuTiming_ && !measuring_ && queriesInFlight_ == 0) return;  // (queries already started are still collected)
     if (begin) {
         if (queriesInFlight_ < 3 && gpuTiming_) {
@@ -405,14 +406,14 @@ void WorldRenderer::render(const Camera& camera, int framebufferWidth, int frame
             iris_->setChunkOffset(v.ox, v.oy, v.oz);
             if (translucent) {
                 if (v.section->translucentVertices == 0) return;
-                gl::DrawElementsBaseVertex(gl::TRIANGLES, v.section->translucentVertices / 4 * 6, gl::UNSIGNED_INT, nullptr,
-                                           static_cast<gl::GLint>(v.section->arenaBase) + v.section->opaqueVertices + v.section->cutoutVertices);
+                drawArenaElements(v.section->translucentVertices / 4 * 6,
+                                  static_cast<gl::GLint>(v.section->arenaBase) + v.section->opaqueVertices + v.section->cutoutVertices);
                 return;
             }
             const int vertices = v.section->opaqueVertices + v.section->cutoutVertices;
             if (vertices == 0) return;
-            gl::DrawElementsBaseVertex(gl::TRIANGLES, static_cast<gl::GLsizei>(vertices / 4 * 6), gl::UNSIGNED_INT, nullptr,
-                                       static_cast<gl::GLint>(v.section->arenaBase));
+            drawArenaElements(static_cast<gl::GLsizei>(vertices / 4 * 6),
+                              static_cast<gl::GLint>(v.section->arenaBase));
         };
 
         // The shadow map: every visible section, both faces of a wall casting into it. A pack may
@@ -550,7 +551,7 @@ void WorldRenderer::render(const Camera& camera, int framebufferWidth, int frame
                 gl::BlendFuncSeparate(gl::SRC_ALPHA, gl::ONE_MINUS_SRC_ALPHA, gl::ONE, gl::ONE_MINUS_SRC_ALPHA);
             }
             forEachRun(v, v.section->opaqueGroups, [&](std::uint32_t first, std::uint32_t length) {
-                gl::DrawElementsBaseVertex(gl::TRIANGLES, static_cast<gl::GLsizei>(length / 4 * 6), gl::UNSIGNED_INT, nullptr, static_cast<gl::GLint>(v.section->arenaBase + first));
+                drawArenaElements(static_cast<gl::GLsizei>(length / 4 * 6), static_cast<gl::GLint>(v.section->arenaBase + first));
                 quads += length / 4;
                 ++drawCalls;
                 ++drawCommands;
@@ -570,8 +571,8 @@ void WorldRenderer::render(const Camera& camera, int framebufferWidth, int frame
                 gl::BlendFuncSeparate(gl::SRC_ALPHA, gl::ONE_MINUS_SRC_ALPHA, gl::ONE, gl::ONE_MINUS_SRC_ALPHA);
             }
             forEachRun(v, v.section->cutoutGroups, [&](std::uint32_t first, std::uint32_t length) {
-                gl::DrawElementsBaseVertex(gl::TRIANGLES, static_cast<gl::GLsizei>(length / 4 * 6), gl::UNSIGNED_INT, nullptr,
-                                           static_cast<gl::GLint>(v.section->arenaBase + static_cast<std::uint32_t>(v.section->opaqueVertices) + first));
+                drawArenaElements(static_cast<gl::GLsizei>(length / 4 * 6),
+                                  static_cast<gl::GLint>(v.section->arenaBase + static_cast<std::uint32_t>(v.section->opaqueVertices) + first));
                 quads += length / 4;
                 ++drawCalls;
                 ++drawCommands;
@@ -592,8 +593,8 @@ void WorldRenderer::render(const Camera& camera, int framebufferWidth, int frame
         gl::Uniform1f(uAlphaCut_, 0.01f);
         for (const VisibleSection* v : translucentOrder_) {
             gl::Uniform3f(uOffset_, v->ox, v->oy, v->oz);
-            gl::DrawElementsBaseVertex(gl::TRIANGLES, v->section->translucentVertices / 4 * 6, gl::UNSIGNED_INT, nullptr,
-                                       static_cast<gl::GLint>(v->section->arenaBase) + v->section->opaqueVertices + v->section->cutoutVertices);
+            drawArenaElements(v->section->translucentVertices / 4 * 6,
+                              static_cast<gl::GLint>(v->section->arenaBase) + v->section->opaqueVertices + v->section->cutoutVertices);
             quads += static_cast<std::size_t>(v->section->translucentVertices / 4);
             ++drawCalls;
             ++drawCommands;
@@ -614,17 +615,17 @@ void WorldRenderer::render(const Camera& camera, int framebufferWidth, int frame
             gl::Uniform1f(uFade_, v.section->fade);
             gl::Uniform1f(uAlphaCut_, 0.0f);
             forEachRun(v, v.section->opaqueGroups, [&](std::uint32_t first, std::uint32_t length) {
-                gl::DrawElementsBaseVertex(gl::TRIANGLES, static_cast<gl::GLsizei>(length / 4 * 6), gl::UNSIGNED_INT, nullptr, static_cast<gl::GLint>(v.section->arenaBase + first));
+                drawArenaElements(static_cast<gl::GLsizei>(length / 4 * 6), static_cast<gl::GLint>(v.section->arenaBase + first));
             });
             gl::Uniform1f(uAlphaCut_, 0.5f);
             forEachRun(v, v.section->cutoutGroups, [&](std::uint32_t first, std::uint32_t length) {
-                gl::DrawElementsBaseVertex(gl::TRIANGLES, static_cast<gl::GLsizei>(length / 4 * 6), gl::UNSIGNED_INT, nullptr,
-                                           static_cast<gl::GLint>(v.section->arenaBase + static_cast<std::uint32_t>(v.section->opaqueVertices) + first));
+                drawArenaElements(static_cast<gl::GLsizei>(length / 4 * 6),
+                                  static_cast<gl::GLint>(v.section->arenaBase + static_cast<std::uint32_t>(v.section->opaqueVertices) + first));
             });
             gl::Uniform1f(uAlphaCut_, 0.01f);
             if (v.section->translucentVertices > 0) {
-                gl::DrawElementsBaseVertex(gl::TRIANGLES, v.section->translucentVertices / 4 * 6, gl::UNSIGNED_INT, nullptr,
-                                           static_cast<gl::GLint>(v.section->arenaBase) + v.section->opaqueVertices + v.section->cutoutVertices);
+                drawArenaElements(v.section->translucentVertices / 4 * 6,
+                                  static_cast<gl::GLint>(v.section->arenaBase) + v.section->opaqueVertices + v.section->cutoutVertices);
             }
         }
         gl::Uniform1f(uFade_, 1.0f);

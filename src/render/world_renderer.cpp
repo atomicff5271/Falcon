@@ -634,12 +634,35 @@ void WorldRenderer::setupArenaVao() {
             gl::BindBuffer(gl::ARRAY_BUFFER, offsetBuffer_);
             gl::EnableVertexAttribArray(4);
             gl::VertexAttribPointer(4, 3, gl::FLOAT, 0, 3 * sizeof(float), nullptr);
-            gl::VertexAttribDivisor(4, 1);
+            if (gl::VertexAttribDivisor != nullptr) gl::VertexAttribDivisor(4, 1);
         }
         gl::BindVertexArray(0);
     };
     layout(arenaVao_, false);
     if (arenaVaoInstanced_ != 0) layout(arenaVaoInstanced_, true);
+}
+
+void WorldRenderer::drawArenaElements(gl::GLsizei count, gl::GLint baseVertex) {
+    if (gl::drawElementsBaseVertexAvailable()) {
+        gl::DrawElementsBaseVertex(gl::TRIANGLES, count, gl::UNSIGNED_INT, nullptr, baseVertex);
+        return;
+    }
+    // OpenGL 3.1: point the vertex attributes at the first vertex of the run; the shared index buffer is relative to it.
+    const auto offset = static_cast<std::ptrdiff_t>(baseVertex) * static_cast<std::ptrdiff_t>(sizeof(MeshVertex));
+    gl::BindBuffer(gl::ARRAY_BUFFER, arenaBuffer_);
+    gl::VertexAttribPointer(0, 4, gl::SHORT, 0, sizeof(MeshVertex), reinterpret_cast<const void*>(offset));
+    gl::VertexAttribPointer(1, 2, gl::SHORT, 0, sizeof(MeshVertex), reinterpret_cast<const void*>(offset + 8));
+    gl::VertexAttribPointer(2, 4, gl::UNSIGNED_BYTE, 1, sizeof(MeshVertex), reinterpret_cast<const void*>(offset + 12));
+    gl::VertexAttribPointer(3, 4, gl::UNSIGNED_BYTE, 1, sizeof(MeshVertex), reinterpret_cast<const void*>(offset + 16));
+    gl::VertexAttribPointer(4, 1, gl::SHORT, 0, sizeof(MeshVertex), reinterpret_cast<const void*>(offset + 6));
+    gl::VertexAttribPointer(5, 1, gl::UNSIGNED_BYTE, 1, sizeof(MeshVertex), reinterpret_cast<const void*>(offset + 18));
+    gl::VertexAttribPointer(6, 1, gl::UNSIGNED_BYTE, 0, sizeof(MeshVertex), reinterpret_cast<const void*>(offset + 19));
+    if (idArenaBuffer_ != 0) {
+        gl::BindBuffer(gl::ARRAY_BUFFER, idArenaBuffer_);
+        gl::VertexAttribPointer(7, 1, gl::UNSIGNED_SHORT, 0, static_cast<gl::GLsizei>(sizeof(std::uint16_t)),
+                                reinterpret_cast<const void*>(static_cast<std::ptrdiff_t>(baseVertex) * static_cast<std::ptrdiff_t>(sizeof(std::uint16_t))));
+    }
+    gl::DrawElements(gl::TRIANGLES, count, gl::UNSIGNED_INT, nullptr);
 }
 
 // Packs the live sections to the front of the arena (into a fresh buffer of the same size), reclaiming the dead space left by

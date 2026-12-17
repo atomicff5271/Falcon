@@ -24,6 +24,7 @@ public:
             drop();
             return;
         }
+        if (gl::FenceSync == nullptr || gl::ClientWaitSync == nullptr || gl::DeleteSync == nullptr) return;  // OpenGL 3.1 without sync fences
         frames = frames > static_cast<int>(fences_.size()) ? static_cast<int>(fences_.size()) : frames;
         // The oldest fences first: each slot holds the fence of one frame, the newest at `next_`.
         if (fences_[next_] != nullptr) {  // (the frame that used this slot `size` frames ago is certainly done; the loop below waits for the ones in between)
