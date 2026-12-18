@@ -655,7 +655,11 @@ void IrisPipeline::setProperties(const IrisProperties& properties) {
     for (int i = 0; i < 16; ++i) {
         colortexScale_[static_cast<std::size_t>(i)] = {0.0f, 0.0f};
         colortexPixels_[static_cast<std::size_t>(i)] = {0, 0};
-        const auto it = properties_.sizes.find("colortex" + std::to_string(i));
+        const std::string key = "colortex" + std::to_string(i);
+        auto it = properties_.sizes.find(key);
+        if (it == properties_.sizes.end() && i >= 4 && i <= 7) {
+            it = properties_.sizes.find("gaux" + std::to_string(i - 3));
+        }
         if (it == properties_.sizes.end()) continue;
         if (i == 0) {
             windowAsked = true;

@@ -690,7 +690,9 @@ std::string GlslPreprocessor::expand(const std::string& text, const std::vector<
         i = pos;
         std::vector<std::string> next = hide;
         next.push_back(name);
-        out += expand(substitute(macro, args, next), next, depth + 1);
+        // (arguments are prescanned without hiding the macro being expanded, so clamp01(clamp01(x))
+        // expands its inner call too; the substituted body is rescanned with the macro hidden)
+        out += expand(substitute(macro, args, hide), next, depth + 1);
     }
     return out;
 }

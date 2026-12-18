@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstdio>
 #include <cstdlib>
 #include <map>
 #include <set>
@@ -77,6 +78,8 @@ std::map<std::string, std::string> environment(const ProgramSpec& spec, bool ver
     std::map<std::string, std::string> macros;
     macros["MC_VERSION"] = "260300";  // (Minecraft 26.3, as Iris numbers the game's versions now)
     macros["MC_HAND_DEPTH"] = "0.125";  // (the hand's depth share in Iris: 1/8 of the depth range)
+    macros["MC_SHADOW_QUALITY"] = "1.0";
+    macros["MC_RENDER_QUALITY"] = "1.0";
     macros["MC_GL_VERSION"] = "330";
     macros["MC_GLSL_VERSION"] = "330";
     macros["IS_IRIS"] = "1";
@@ -813,17 +816,17 @@ IrisProperties readIrisProperties(const ShaderPacks& packs, const ShaderPackInfo
             props.constants[name] = constant;
             continue;
         }
-        // size.buffer.<name>=<scale> | <width>x<height>
+        // size.buffer.<name>=<scale> | <width>x<height> | <width> <height>
         if (key.rfind("size.buffer.", 0) == 0) {
             const std::string name = key.substr(12);
             if (name.empty()) continue;
             IrisBufferSize size;
-            const std::size_t cross = value.find('x');
+            int width = 0;
+            int height = 0;
+            char separator = 0;
             char* stop = nullptr;
-            if (cross != std::string::npos) {
-                const int width = std::atoi(value.c_str());
-                const int height = std::atoi(value.c_str() + cross + 1);
-                if (width <= 0 || height <= 0) continue;
+            if (std::sscanf(value.c_str(), "%d%c%d", &width, &separator, &height) == 3 && width > 0 && height > 0 &&
+                (separator == 'x' || separator == 'X' || std::isspace(static_cast<unsigned char>(separator)) != 0)) {
                 size.absolute = true;
                 size.width = width;
                 size.height = height;
@@ -1480,7 +1483,10 @@ std::vector<IrisTexture> readIrisTextures(const ShaderPacks& packs, const Shader
             sampler = std::string(key.substr(dot + 1));
         }
         if (sampler == "noise") sampler = "noisetex";
-        if (auto img = packs.readShaderImage(pack, std::string(val))) {
+        // (a custom image line may name its layout after the path: "/img/x.png RGBA ..."; the
+        // 3D/raw .bin textures such as Mellow's worley_perlin.bin are not PNGs and are skipped)
+        const std::string path = std::string(trim(std::string_view(val).substr(0, std::string_view(val).find_first_of(" \t"))));
+        if (auto img = packs.readShaderImage(pack, path)) {
             out.push_back(IrisTexture{std::move(stage), std::move(sampler), std::move(*img)});
         }
     }

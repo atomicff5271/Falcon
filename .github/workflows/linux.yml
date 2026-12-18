@@ -166,11 +166,14 @@ jobs:
           cp "$RUNNER_TEMP/shaderpacks/MakeUp-UltraFast-9.6b.zip" "$RUNNER_TEMP/scratch/shaderpacks/"
           printf 'shaderPack:MakeUp-UltraFast-9.6b.zip\n' > "$RUNNER_TEMP/scratch/falcon_options.txt"
           run_shader_capture world-gl31-makeup.png gl31-makeup.log
-          for log in gl31-shader.log gl31-shader-nochain.log gl33-shader.log gl31-makeup.log; do
+          cp "$RUNNER_TEMP/shaderpacks/Mellow-v3.5.1.zip" "$RUNNER_TEMP/scratch/shaderpacks/"
+          printf 'shaderPack:Mellow-v3.5.1.zip\n' > "$RUNNER_TEMP/scratch/falcon_options.txt"
+          run_shader_capture world-gl31-mellow.png gl31-mellow.log
+          for log in gl31-shader.log gl31-shader-nochain.log gl33-shader.log gl31-makeup.log gl31-mellow.log; do
             echo "=== $log ==="
             grep -E "shaders:|\[iris\]|OpenGL error|error|failed|saved" "$log" | tail -80 || true
           done
-          ls -l shots/world-gl31-shader.png shots/world-gl31-shader-nochain.png shots/world-gl33-shader.png shots/world-gl31-makeup.png || true
+          ls -l shots/world-gl31-shader.png shots/world-gl31-shader-nochain.png shots/world-gl33-shader.png shots/world-gl31-makeup.png shots/world-gl31-mellow.png || true
 
       - uses: actions/upload-artifact@v4
         if: always()
