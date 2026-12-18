@@ -381,6 +381,14 @@ void GlslPreprocessor::processFile(const std::string& path, int depth) {
     std::vector<Branch> stack;
     bool active = true;
     std::size_t lineNumber = 1;
+    // Consecutive code lines are expanded together, so a function-like macro call whose arguments
+    // span several lines (Photon writes its clamp01 calls that way) is one invocation to expand().
+    std::string pending;
+    const auto flushPending = [&]() {
+        if (pending.empty()) return;
+        result_.source += expand(pending, {}, 0);
+        pending.clear();
+    };
 
     std::size_t start = 0;
     while (start <= source.size()) {
@@ -393,19 +401,20 @@ void GlslPreprocessor::processFile(const std::string& path, int depth) {
 
         const std::size_t first = line.find_first_not_of(" \t\r");
         if (first == std::string::npos) {
-            if (active) result_.source.push_back('\n');
+            if (active) pending.push_back('\n');
             if (end == source.size()) break;
             continue;
         }
 
         if (line[first] != '#') {
             if (active) {
-                result_.source += expand(line, {}, 0);
-                result_.source.push_back('\n');
+                pending += line;
+                pending.push_back('\n');
             }
             if (end == source.size()) break;
             continue;
         }
+        flushPending();
 
         std::string directive = trim(line.substr(first + 1));
         const std::size_t nameEnd = directive.find_first_of(" \t");
@@ -491,6 +500,7 @@ void GlslPreprocessor::processFile(const std::string& path, int depth) {
         if (end == source.size()) break;
     }
 
+    flushPending();
     if (!stack.empty()) error(path, "an #if is never closed with #endif");
     including_.pop_back();
 }

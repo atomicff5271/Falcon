@@ -1350,9 +1350,12 @@ void IrisPipeline::beginScene(int width, int height) {
     ensureTargets(width, height);
     if (sceneFbo_ == 0) return;
 
-    // Every buffer the pack's programs write starts black this frame (colortexClear=false keeps the
-    // old picture); colortex0 is cleared with the depth below, where the sky is drawn.
-    clearColortex(colortexWritten_);
+    // Every buffer the pack's programs write starts black this frame, unless it declared
+    // colortexNClear = false (MakeUp's exposure history gaux3, for one, is carried between frames);
+    // colortex0 is cleared with the depth below, where the sky is drawn.
+    std::array<bool, 16> clearMask{};
+    for (std::size_t i = 0; i < 16; ++i) clearMask[i] = colortexWritten_[i] && colortexClear_[i];
+    clearColortex(clearMask);
     gl::BindFramebuffer(gl::FRAMEBUFFER, sceneFbo_);
     gl::FramebufferTexture2D(gl::FRAMEBUFFER, kCOLOR_ATTACHMENT0, gl::TEXTURE_2D, colortex_[0].texture, 0);
     gl::Viewport(0, 0, width, height);

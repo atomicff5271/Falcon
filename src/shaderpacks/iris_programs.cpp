@@ -177,6 +177,7 @@ bool identChar(char c) {
 std::set<std::string> declaredNames(const std::string& source) {
     std::set<std::string> names;
     int depth = 0;
+    int parens = 0;
     std::size_t i = 0;
     while (i < source.size()) {
         const char c = source[i];
@@ -190,6 +191,16 @@ std::set<std::string> declaredNames(const std::string& source) {
             ++i;
             continue;
         }
+        if (c == '(') {
+            ++parens;
+            ++i;
+            continue;
+        }
+        if (c == ')') {
+            if (parens > 0) --parens;
+            ++i;
+            continue;
+        }
         if (!identStart(c)) {
             ++i;
             continue;
@@ -198,7 +209,7 @@ std::set<std::string> declaredNames(const std::string& source) {
         while (end < source.size() && identChar(source[end])) ++end;
         const std::string word = source.substr(i, end - i);
         i = end;
-        if (depth != 0) continue;
+        if (depth != 0 || parens != 0) continue;
         if (word != "uniform" && word != "in" && word != "out" && word != "attribute" && word != "varying") continue;
         // The names of the declaration, up to its ';'.
         while (i < source.size()) {
@@ -207,8 +218,7 @@ std::set<std::string> declaredNames(const std::string& source) {
                 ++i;
                 break;
             }
-            if (d == '{') {  // (an interface block: its members are not names Iris supplies)
-                ++depth;
+            if (d == '{') {  // (an interface block: its members are not names Iris supplies; the outer loop counts the brace)
                 break;
             }
             if (d == '[') {
@@ -382,10 +392,13 @@ vec4 irisShadow2DProj(sampler2D s, vec4 c) { return textureProj(s, c); }
 #define shadow2D(s, c) irisShadow2D(s, c)
 #define shadow2DProj(s, c) irisShadow2DProj(s, c)
 
-// Functions newer GLSL added that a pack written for GLSL 4.x may call without a version guard.
-#ifndef fma
-#define fma(a, b, c) ((a) * (b) + (c))
-#endif
+// Pure functions GLSL 4.x added (Photon and Mellow call fma() in math helpers, and Mellow also
+// declares its own fma overloads in one program, so calls are renamed to falconFma instead of
+// defining the name fma).
+float falconFma(float a, float b, float c) { return a * b + c; }
+vec2 falconFma(vec2 a, vec2 b, vec2 c) { return a * b + c; }
+vec3 falconFma(vec3 a, vec3 b, vec3 c) { return a * b + c; }
+vec4 falconFma(vec4 a, vec4 b, vec4 c) { return a * b + c; }
 vec4 irisTextureGatherComponent(vec4 v, int component) {
     if (component == 1) return vec4(v.y);
     if (component == 2) return vec4(v.z);
@@ -1052,62 +1065,145 @@ void rewriteSwitchTypes(std::string& source) {
         std::size_t p = i;
         while (p < source.size() && std::isspace(static_cast<unsigned char>(source[p])) != 0) out.push_back(source[p++]);
         i = p;
-        if (p + 4 <= source.size() && source.compare(p, 4, "uint") == 0 &&
-            (p + 4 == source.size() || !isCompatIdentChar(source[p + 4]))) {
-            std::size_t q = p + 4;
+        if (p >= source.size() || source[p] != '(') continue;
+        out.push_back('(');
+        i = p + 1;
+        while (i < source.size() && std::isspace(static_cast<unsigned char>(source[i])) != 0) out.push_back(source[i++]);
+        if (i + 4 <= source.size() && source.compare(i, 4, "uint") == 0 &&
+            (i + 4 == source.size() || !isCompatIdentChar(source[i + 4]))) {
+            std::size_t q = i + 4;
             while (q < source.size() && std::isspace(static_cast<unsigned char>(source[q])) != 0) ++q;
             if (q < source.size() && source[q] == '(') {
                 out += "int";
-                i = p + 4;
+                i += 4;
             }
         }
     }
     source = std::move(out);
 }
 
-// Removes `layout(location = N)` from declarations and records the binding, for a driver whose
-// GLSL has no layout qualifiers. Other layout(...) qualifiers are left as they are (a pack feature
-// that needs them will fail to compile and be skipped as a pass).
+// Renames calls to fma() (added in GLSL 4.x) to falconFma() from the environment; a function
+// definition in the pack (Mellow's composite10 has its own float/vec2/vec4 fma overloads) is left
+// alone, so it does not clash with the shim's signatures.
+void rewriteFmaCalls(std::string& source) {
+    std::string out;
+    out.reserve(source.size());
+    std::size_t i = 0;
+    while (i < source.size()) {
+        if (!isCompatIdentStart(source[i])) {
+            out.push_back(source[i]);
+            ++i;
+            continue;
+        }
+        std::size_t end = i + 1;
+        while (end < source.size() && isCompatIdentChar(source[end])) ++end;
+        const std::string word = source.substr(i, end - i);
+        if (word == "fma") {
+            std::size_t open = end;
+            while (open < source.size() && std::isspace(static_cast<unsigned char>(source[open])) != 0) ++open;
+            if (open < source.size() && source[open] == '(') {
+                int depth = 0;
+                bool definition = false;
+                for (std::size_t q = open; q < source.size(); ++q) {
+                    if (source[q] == '(') {
+                        ++depth;
+                    } else if (source[q] == ')') {
+                        --depth;
+                        if (depth == 0) {
+                            std::size_t after = q + 1;
+                            while (after < source.size() && std::isspace(static_cast<unsigned char>(source[after])) != 0) ++after;
+                            definition = after < source.size() && source[after] == '{';
+                            break;
+                        }
+                    }
+                }
+                if (!definition) {
+                    out += "falconFma";
+                    i = end;
+                    continue;
+                }
+            }
+        }
+        out += word;
+        i = end;
+    }
+    source = std::move(out);
+}
+
+// Removes `layout(location = N)` qualifiers from declarations (including ones written over several
+// lines) and records the binding, for a driver whose GLSL has no layout qualifiers. Other
+// layout(...) qualifiers are left as they are (a pack feature that needs them fails to compile and
+// is skipped as a pass).
 void stripLayoutLocations(std::string& source, bool vertex, IrisShaderBindings& bindings) {
     std::string out;
     out.reserve(source.size());
-    std::size_t start = 0;
-    while (start <= source.size()) {
-        const std::size_t end = source.find('\n', start);
-        const std::size_t lineEnd = end == std::string::npos ? source.size() : end;
-        std::string line = source.substr(start, lineEnd - start);
-        const std::size_t comment = line.find("//");
-        bool changed = false;
+    std::size_t i = 0;
+    while (i < source.size()) {
+        if (source[i] == '/' && i + 1 < source.size() && (source[i + 1] == '/' || source[i + 1] == '*')) {
+            if (source[i + 1] == '/') {
+                const std::size_t end = source.find('\n', i);
+                const std::size_t stop = end == std::string::npos ? source.size() : end;
+                out.append(source, i, stop - i);
+                i = stop;
+            } else {
+                const std::size_t end = source.find("*/", i + 2);
+                const std::size_t stop = end == std::string::npos ? source.size() : end + 2;
+                out.append(source, i, stop - i);
+                i = stop;
+            }
+            continue;
+        }
+        if (!isCompatIdentStart(source[i])) {
+            out.push_back(source[i]);
+            ++i;
+            continue;
+        }
+        std::size_t end = i + 1;
+        while (end < source.size() && isCompatIdentChar(source[end])) ++end;
+        const std::string word = source.substr(i, end - i);
+        if (word != "layout") {
+            out += word;
+            i = end;
+            continue;
+        }
+        std::size_t p = end;
+        while (p < source.size() && std::isspace(static_cast<unsigned char>(source[p])) != 0) ++p;
+        if (p >= source.size() || source[p] != '(') {
+            out += word;
+            i = end;
+            continue;
+        }
+        int nesting = 0;
+        std::size_t close = std::string::npos;
+        for (std::size_t q = p; q < source.size(); ++q) {
+            if (source[q] == '(') {
+                ++nesting;
+            } else if (source[q] == ')') {
+                --nesting;
+                if (nesting == 0) {
+                    close = q;
+                    break;
+                }
+            }
+        }
+        if (close == std::string::npos) {
+            out += word;
+            i = end;
+            continue;
+        }
+        const std::string inside = source.substr(p + 1, close - p - 1);
         unsigned location = 0;
         bool haveLocation = false;
         std::size_t pos = 0;
-        while ((pos = line.find("layout", pos)) != std::string::npos) {
-            if (comment != std::string::npos && pos > comment) break;
-            const bool leftOk = pos == 0 || !isCompatIdentChar(line[pos - 1]);
-            const bool rightOk = pos + 6 >= line.size() || !isCompatIdentChar(line[pos + 6]);
+        while ((pos = inside.find("location", pos)) != std::string::npos) {
+            const bool leftOk = pos == 0 || !isCompatIdentChar(inside[pos - 1]);
+            const bool rightOk = pos + 8 >= inside.size() || !isCompatIdentChar(inside[pos + 8]);
             if (!leftOk || !rightOk) {
-                pos += 6;
+                pos += 8;
                 continue;
             }
-            std::size_t p = pos + 6;
-            while (p < line.size() && std::isspace(static_cast<unsigned char>(line[p])) != 0) ++p;
-            if (p >= line.size() || line[p] != '(') {
-                pos += 6;
-                continue;
-            }
-            const std::size_t close = line.find(')', p);
-            if (close == std::string::npos) break;
-            const std::string inside = line.substr(p + 1, close - p - 1);
-            const std::size_t locKey = inside.find("location");
-            if (locKey == std::string::npos) {
-                pos = close + 1;
-                continue;
-            }
-            std::size_t eq = inside.find('=', locKey + 8);
-            if (eq == std::string::npos) {
-                pos = close + 1;
-                continue;
-            }
+            const std::size_t eq = inside.find('=', pos + 8);
+            if (eq == std::string::npos) break;
             unsigned value = 0;
             bool digits = false;
             std::size_t q = eq + 1;
@@ -1117,69 +1213,83 @@ void stripLayoutLocations(std::string& source, bool vertex, IrisShaderBindings& 
                 digits = true;
                 ++q;
             }
-            if (!digits) {
-                pos = close + 1;
+            if (digits) {
+                location = value;
+                haveLocation = true;
+            }
+            break;
+        }
+        if (!haveLocation) {
+            out += word;
+            i = end;
+            continue;
+        }
+        // Tokenize the declaration that follows the qualifier, up to its ';', to find its in/out
+        // keyword and declared variable names (it may be on the next line).
+        std::size_t semi = close + 1;
+        while (semi < source.size() && source[semi] != ';') ++semi;
+        const std::size_t declEnd = semi < source.size() ? semi : source.size();
+        struct Token {
+            bool ident = false;
+            std::string text;
+        };
+        std::vector<Token> tokens;
+        for (std::size_t q = close + 1; q < declEnd;) {
+            const char c = source[q];
+            if (c == '/' && q + 1 < declEnd && (source[q + 1] == '/' || source[q + 1] == '*')) {
+                if (source[q + 1] == '/') {
+                    while (q < declEnd && source[q] != '\n') ++q;
+                } else {
+                    const std::size_t e = source.find("*/", q + 2);
+                    q = e == std::string::npos || e + 2 > declEnd ? declEnd : e + 2;
+                }
                 continue;
             }
-            location = value;
-            haveLocation = true;
-            changed = true;
-            std::size_t eraseEnd = close + 1;
-            while (eraseEnd < line.size() && std::isspace(static_cast<unsigned char>(line[eraseEnd])) != 0) ++eraseEnd;
-            line.erase(pos, eraseEnd - pos);
+            if (isCompatIdentStart(c)) {
+                std::size_t e = q + 1;
+                while (e < declEnd && isCompatIdentChar(source[e])) ++e;
+                tokens.push_back(Token{true, source.substr(q, e - q)});
+                q = e;
+                continue;
+            }
+            if (std::isspace(static_cast<unsigned char>(c)) == 0) {
+                tokens.push_back(Token{false, std::string(1, c)});
+            }
+            ++q;
         }
-        if (changed && haveLocation) {
-            // Find the input/output keyword and the declared name in what remains of the line.
-            const std::string code = line.substr(0, line.find("//"));
-            std::vector<std::string> words;
-            for (std::size_t p = 0; p < code.size();) {
-                if (!isCompatIdentStart(code[p])) {
-                    ++p;
-                    continue;
-                }
-                std::size_t q = p + 1;
-                while (q < code.size() && isCompatIdentChar(code[q])) ++q;
-                words.push_back(code.substr(p, q - p));
-                p = q;
+        std::size_t keyword = tokens.size();
+        for (std::size_t k = 0; k < tokens.size(); ++k) {
+            if (tokens[k].ident && (tokens[k].text == "in" || tokens[k].text == "out")) {
+                keyword = k;
+                break;
             }
-            int keyword = -1;
-            for (std::size_t k = 0; k < words.size(); ++k) {
-                if (words[k] == "in" || words[k] == "out") {
-                    keyword = static_cast<int>(k);
-                    break;
-                }
+        }
+        if (keyword < tokens.size()) {
+            const bool isIn = tokens[keyword].text == "in";
+            const bool isOut = tokens[keyword].text == "out";
+            std::size_t k = keyword + 1;
+            while (k < tokens.size() && tokens[k].ident &&
+                   (tokens[k].text == "highp" || tokens[k].text == "mediump" || tokens[k].text == "lowp")) {
+                ++k;
             }
-            if (keyword >= 0 && words.size() >= static_cast<std::size_t>(keyword) + 3) {
-                // After in/out: optional precision qualifier, type, name. The name is the last word
-                // before an array suffix or the semicolon; the usual declarations declare one.
-                const std::size_t semi = code.find(';');
-                const std::size_t bracket = code.find('[');
-                const std::size_t stop = std::min(semi == std::string::npos ? code.size() : semi,
-                                                  bracket == std::string::npos ? code.size() : bracket);
-                std::string name;
-                for (std::size_t p = 0; p < stop;) {
-                    if (!isCompatIdentStart(code[p])) {
-                        ++p;
-                        continue;
+            if (k < tokens.size() && tokens[k].ident) {
+                ++k;  // the type
+                int brackets = 0;
+                while (k < tokens.size()) {
+                    if (!tokens[k].ident && tokens[k].text == "[") {
+                        ++brackets;
+                    } else if (!tokens[k].ident && tokens[k].text == "]") {
+                        if (brackets > 0) --brackets;
+                    } else if (brackets == 0 && tokens[k].ident) {
+                        const std::string& name = tokens[k].text;
+                        if (vertex && isIn) bindings.attributes.emplace_back(location, name);
+                        else if (!vertex && isOut) bindings.fragmentOutputs.emplace_back(location, name);
                     }
-                    std::size_t q = p + 1;
-                    while (q < stop && isCompatIdentChar(code[q])) ++q;
-                    name = code.substr(p, q - p);
-                    p = q;
-                }
-                // `name` is now the last identifier before ';'/'[': the declared variable.
-                if (!name.empty()) {
-                    const bool isIn = words[static_cast<std::size_t>(keyword)] == "in";
-                    const bool isOut = words[static_cast<std::size_t>(keyword)] == "out";
-                    if (vertex && isIn) bindings.attributes.emplace_back(location, name);
-                    else if (!vertex && isOut) bindings.fragmentOutputs.emplace_back(location, name);
+                    ++k;
                 }
             }
         }
-        out += line;
-        if (end != std::string::npos) out.push_back('\n');
-        if (end == std::string::npos) break;
-        start = end + 1;
+        i = close + 1;
     }
     source = std::move(out);
 }
@@ -1195,17 +1305,19 @@ std::string irisProgramSource(const IrisProgram& program, bool vertex, bool spri
             body = stripAttributeDeclaration(body, name);
         }
     }
+    rewriteSwitchTypes(body);
+    rewriteFmaCalls(body);
     int legacyOutput = -1;
     if (compatibility) {
         body = stripExtensionDirectives(body);
-        rewriteSwitchTypes(body);
         if (!vertex) legacyOutput = rewriteLegacyFragmentOutputs(body);
     }
     const std::set<std::string> declared = declaredNames(body);
     // A uniform one stage declares is left to both: two stages of one program must agree on a name's
     // type, so a declaration Falcon supplies to the other stage would fight the pack's (BSL declares
     // `sampler2DShadow shadowtex0`, and a `sampler2D` of the name will not link with it).
-    const std::set<std::string> otherStage = declaredNames(vertex ? program.fragmentSource : program.vertexSource);
+    const std::set<std::string> otherStage = declaredNames(vertex ? stripExtensionDirectives(program.fragmentSource)
+                                                                 : stripExtensionDirectives(program.vertexSource));
 
     std::string source;
     if (compatibility) {
