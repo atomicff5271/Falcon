@@ -66,8 +66,16 @@ jobs:
           MESA_GLSL_VERSION_OVERRIDE: '140'
         run: |
           mkdir -p "$RUNNER_TEMP/shaderpacks"
-          curl -L --fail --retry 2 --max-time 90 -o "$RUNNER_TEMP/shaderpacks/ComplementaryReimagined_r5.10.1.zip" "https://cdn.modrinth.com/data/HVnmMxH1/versions/fokAwHpM/ComplementaryReimagined_r5.10.1.zip"
-          xvfb-run -a build/tests/falcon_iris_check "$RUNNER_TEMP/shaderpacks" ComplementaryReimagined_r5.10.1.zip | tee iris31-complementary.log || true
+          curl -L --fail --retry 2 --max-time 120 -o "$RUNNER_TEMP/shaderpacks/ComplementaryReimagined_r5.10.1.zip" "https://cdn.modrinth.com/data/HVnmMxH1/versions/fokAwHpM/ComplementaryReimagined_r5.10.1.zip"
+          curl -L --fail --retry 2 --max-time 120 -o "$RUNNER_TEMP/shaderpacks/ComplementaryUnbound_r5.10.1.zip" "https://cdn.modrinth.com/data/R6NEzAwj/versions/6R8q1g3h/ComplementaryUnbound_r5.10.1.zip"
+          curl -L --fail --retry 2 --max-time 120 -o "$RUNNER_TEMP/shaderpacks/MakeUp-UltraFast-9.6b.zip" "https://cdn.modrinth.com/data/izsIPI7a/versions/lmC9ppNR/MakeUp-UltraFast-9.6b.zip"
+          curl -L --fail --retry 2 --max-time 120 -o "$RUNNER_TEMP/shaderpacks/Mellow-v3.5.1.zip" "https://cdn.modrinth.com/data/BUxf36AP/versions/PBhzx8fG/Mellow%20v3.5.1.zip"
+          curl -L --fail --retry 2 --max-time 120 -o "$RUNNER_TEMP/shaderpacks/photon_v1.4.zip" "https://cdn.modrinth.com/data/lLqFfGNs/versions/BnGklH5y/photon_v1.4.zip"
+          for pack in ComplementaryReimagined_r5.10.1.zip ComplementaryUnbound_r5.10.1.zip MakeUp-UltraFast-9.6b.zip Mellow-v3.5.1.zip photon_v1.4.zip; do
+            echo "=== $pack ==="
+            xvfb-run -a build/tests/falcon_iris_check "$RUNNER_TEMP/shaderpacks" "$pack" > "iris31-$pack.log" 2>&1 || true
+            grep -E "programs,|FAILED|error:|link: error|OpenGL [0-9]" "iris31-$pack.log" | tail -30 || true
+          done
 
       - name: What the programs link against
         run: |
@@ -154,11 +162,14 @@ jobs:
           run_shader_capture world-gl31-shader.png gl31-shader.log
           run_shader_capture world-gl31-shader-nochain.png gl31-shader-nochain.log FALCON_IRIS_NOCHAIN=1
           run_shader_capture world-gl33-shader.png gl33-shader.log MESA_GL_VERSION_OVERRIDE=3.3 MESA_GLSL_VERSION_OVERRIDE=330
-          for log in gl31-shader.log gl31-shader-nochain.log gl33-shader.log; do
+          cp "$RUNNER_TEMP/shaderpacks/MakeUp-UltraFast-9.6b.zip" "$RUNNER_TEMP/scratch/shaderpacks/"
+          printf 'shaderPack:MakeUp-UltraFast-9.6b.zip\n' > "$RUNNER_TEMP/scratch/falcon_options.txt"
+          run_shader_capture world-gl31-makeup.png gl31-makeup.log
+          for log in gl31-shader.log gl31-shader-nochain.log gl33-shader.log gl31-makeup.log; do
             echo "=== $log ==="
             grep -E "shaders:|\[iris\]|OpenGL error|error|failed|saved" "$log" | tail -80 || true
           done
-          ls -l shots/world-gl31-shader.png shots/world-gl31-shader-nochain.png shots/world-gl33-shader.png || true
+          ls -l shots/world-gl31-shader.png shots/world-gl31-shader-nochain.png shots/world-gl33-shader.png shots/world-gl31-makeup.png || true
 
       - uses: actions/upload-artifact@v4
         if: always()
