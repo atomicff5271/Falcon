@@ -1108,10 +1108,60 @@ std::string irisProgramSource(const IrisProgram& program, bool vertex, bool spri
 }
 
 std::string irisFullscreenVertexSource(const std::string& fragmentSource, bool compatibility) {
-    const auto qualifierOf = [&fragmentSource](const std::string& declaration) {
-        if (fragmentSource.find("noperspective in " + declaration) != std::string::npos) return std::string("noperspective ");
-        if (fragmentSource.find("flat in " + declaration) != std::string::npos) return std::string("flat ");
-        return std::string();
+    // Collect the interpolation qualifier of every `in`/`varying` the fragment shader declares: a
+    // declaration can list several names ("flat in vec3 upVec, sunVec, eastVec;"), and a GLSL 1.40
+    // linker requires the vertex output to carry the same qualifier as the fragment input.
+    std::map<std::string, std::string> qualifiers;
+    {
+        std::size_t start = 0;
+        while (start <= fragmentSource.size()) {
+            const std::size_t end = fragmentSource.find('\n', start);
+            const std::size_t lineEnd = end == std::string::npos ? fragmentSource.size() : end;
+            std::string line = fragmentSource.substr(start, lineEnd - start);
+            if (end == std::string::npos) start = fragmentSource.size() + 1;
+            else start = end + 1;
+            const std::size_t first = line.find_first_not_of(" \t\r");
+            if (first == std::string::npos || line[first] == '#' || line.compare(first, 2, "//") == 0) continue;
+            const std::size_t comment = line.find("//");
+            if (comment != std::string::npos) line.resize(comment);
+            std::vector<std::string> words;
+            for (std::size_t p = 0; p < line.size();) {
+                if (!isCompatIdentStart(line[p])) {
+                    ++p;
+                    continue;
+                }
+                std::size_t q = p + 1;
+                while (q < line.size() && isCompatIdentChar(line[q])) ++q;
+                words.push_back(line.substr(p, q - p));
+                p = q;
+            }
+            int keyword = -1;
+            for (std::size_t i = 0; i < words.size(); ++i) {
+                if (words[i] == "in" || words[i] == "varying") {
+                    keyword = static_cast<int>(i);
+                    break;
+                }
+            }
+            if (keyword < 0) continue;
+            std::string qualifier;
+            for (int i = 0; i < keyword; ++i) {
+                if (words[static_cast<std::size_t>(i)] == "flat") qualifier = "flat ";
+                else if (words[static_cast<std::size_t>(i)] == "noperspective") qualifier = "noperspective ";
+                else if (words[static_cast<std::size_t>(i)] == "smooth") qualifier = "";
+            }
+            // Skip an optional precision qualifier, then the type; the names are the remaining words.
+            std::size_t index = static_cast<std::size_t>(keyword) + 1;
+            if (index < words.size() && (words[index] == "highp" || words[index] == "mediump" || words[index] == "lowp")) ++index;
+            if (index >= words.size()) continue;
+            ++index;  // type
+            for (; index < words.size(); ++index) {
+                if (!qualifiers.contains(words[index])) qualifiers[words[index]] = qualifier;
+            }
+        }
+    }
+    const auto qualifierOf = [&qualifiers](const std::string& declaration) {
+        const auto it = qualifiers.find(declaration);
+        return it == qualifiers.end() ? std::string() : it->second;
     };
     std::string source = compatibility ? "#version 140\n" : "#version 330 core\n";
     const std::string tail =
