@@ -63,6 +63,7 @@ constexpr gl::GLenum kDRAW_FRAMEBUFFER = 0x8CA9;
 constexpr int kShadowSize = 2048;  // (the pack's shadow map: one texel per 1/8 block over 160 blocks)
 constexpr gl::GLenum kSRGB8_ALPHA8 = 0x8C43;
 constexpr gl::GLenum kFRAMEBUFFER_SRGB = 0x8DB9;
+constexpr gl::GLenum kLINEAR_MIPMAP_LINEAR = 0x2703;
 
 // The per-object program a gbuffers name is drawn with, or -1 for a program that is not one of them
 // (the chunks, the shadow map and the screen passes are handled elsewhere).
@@ -142,7 +143,8 @@ const BufferFormat* formatNamed(const std::string& name) {
 
 // "const int colortex3Format = RGBA8;" anywhere in the program (packs keep them in a lib).
 std::string formatOf(const std::string& source, int index) {
-    const std::string key = "colortex" + std::to_string(index) + "Format";
+    std::string key = "colortex" + std::to_string(index) + "Format";
+    if (source.find(key) == std::string::npos && index >= 4 && index <= 7) key = "gaux" + std::to_string(index - 3) + "Format";
     std::size_t pos = source.find(key);
     if (pos == std::string::npos) return {};
     pos = source.find('=', pos);
@@ -156,7 +158,8 @@ std::string formatOf(const std::string& source, int index) {
 
 // "const bool colortex2Clear = false;" (Iris clears every colortex by default unless told false.)
 bool clearOf(const std::string& source, int index) {
-    const std::string key = "colortex" + std::to_string(index) + "Clear";
+    std::string key = "colortex" + std::to_string(index) + "Clear";
+    if (source.find(key) == std::string::npos && index >= 4 && index <= 7) key = "gaux" + std::to_string(index - 3) + "Clear";
     std::size_t pos = source.find(key);
     if (pos == std::string::npos) return true;
     pos = source.find('=', pos);
@@ -322,11 +325,15 @@ void IrisPipeline::setFrame(const IrisFrame& frame) {
     // The matrices a pass is given as inverses, made once a frame rather than once a pass.
     viewInverse_ = inverse(frame_.view);
     projectionInverse_ = inverse(frame_.projection);
+    frame_.viewInverse = viewInverse_;
+    frame_.projectionInverse = projectionInverse_;
     computedNow_ = evaluateIrisValues(computed_, frame_);
 }
 
 void IrisPipeline::setComputedValues(const std::vector<IrisComputedValue>& values) {
     computed_ = values;
+    frame_.viewInverse = viewInverse_;
+    frame_.projectionInverse = projectionInverse_;
     computedNow_ = evaluateIrisValues(computed_, frame_);
 }
 
@@ -338,6 +345,7 @@ gl::GLint IrisPipeline::uniform(const Pass& pass, const std::string& name) const
 bool IrisPipeline::buildPass(const IrisProgram& program, Pass& pass, std::string& error, bool fullscreen, bool sprite) {
     pass.name = program.name;
     pass.targets = program.drawBuffers.empty() ? std::vector<int>{0} : program.drawBuffers;
+    pass.mipmaps = program.mipmaps;
     if (pass.targets.size() > 8) pass.targets.resize(8);  // OpenGL 3.1 guarantees at most 8 draw buffers
     pass.geometry = !fullscreen;
     pass.blend = program.blend;
@@ -352,8 +360,11 @@ bool IrisPipeline::buildPass(const IrisProgram& program, Pass& pass, std::string
     IrisShaderBindings vertexBindings;
     IrisShaderBindings fragmentBindings;
     const std::string fragment = irisProgramSource(program, false, false, compatibility, &fragmentBindings);
-    const std::string vertex = fullscreen ? irisFullscreenVertexSource(fragment, compatibility)
-                                          : irisProgramSource(program, true, sprite, compatibility, &vertexBindings);
+    const std::string vertex =
+        fullscreen ? (!program.vertexSource.empty()
+                          ? irisProgramSource(program, true, false, compatibility, &vertexBindings, true)
+                          : irisFullscreenVertexSource(fragment, compatibility))
+                   : irisProgramSource(program, true, sprite, compatibility, &vertexBindings);
     if (vertex.find("void main") == std::string::npos) {
         error = program.name + ": the pack has no vertex shader for it";
         return false;
@@ -822,6 +833,10 @@ void IrisPipeline::ensureTargets(int width, int height) {
         Target& target = colortex_[static_cast<std::size_t>(i)];
         if (target.texture != 0) gl::DeleteTextures(1, &target.texture);
         if (target.altTexture != 0) gl::DeleteTextures(1, &target.altTexture);
+        target.texture = 0;
+        target.altTexture = 0;
+        target.mipmapped = false;
+        target.altMipmapped = false;
         // size.buffer.colortexN: a fraction of the window, an absolute size, or (0) the window's own.
         const float scaleX = colortexScale_[static_cast<std::size_t>(i)][0];
         const float scaleY = colortexScale_[static_cast<std::size_t>(i)][1];
@@ -1028,6 +1043,7 @@ gl::GLuint IrisPipeline::textureOf(const std::string& sampler) const {
     if (sampler.rfind("depthtex", 0) == 0) return sceneDepth_;
     if (sampler == "gcolor") return colortex_[0].texture;
     if (sampler == "gdepth") return sceneDepth_;
+    if (sampler == "gnormal") return colortex_[2].texture;
     if (sampler == "gaux1") return colortex_[4].texture;
     if (sampler == "gaux2") return colortex_[5].texture;
     if (sampler == "gaux3") return colortex_[6].texture;
@@ -1082,14 +1098,18 @@ void IrisPipeline::bindTextures(const Pass& pass) {
         "colortex0", "colortex1", "colortex2", "colortex3", "colortex4", "colortex5", "colortex6", "colortex7",
         "colortex8", "colortex9", "colortex10", "colortex11", "colortex12", "colortex13", "colortex14", "colortex15",
         "depthtex0", "depthtex1", "depthtex2", "shadowtex0", "shadowtex1", "shadowcolor0", "shadowcolor1", "noisetex",
-        "gtexture", "lightmap", "normals", "specular", "gaux1", "gaux2", "gaux3", "gaux4", "gnormal"};
+        "gtexture", "textureAtlas", "texture", "tex", "lightmap", "normals", "specular", "gaux1", "gaux2", "gaux3", "gaux4",
+        "gcolor", "gdepth", "gnormal"};
     for (const char* name : kSamplers) {
         const gl::GLint location = uniform(pass, name);  // (looked up once, in buildPass)
         if (location < 0) continue;
         gl::GLuint texture = customTextureOf(pass.name, name);
         if (texture == 0) texture = textureOf(name);
-        // gtexture in a screen pass is the block atlas (what it was when the gbuffers sampled it).
-        if (texture == 0 && (std::strcmp(name, "gtexture") == 0 || std::strcmp(name, "textureAtlas") == 0)) texture = atlas_;
+        // gtexture/tex in a screen pass is the block atlas (what it was when the gbuffers sampled it).
+        if (texture == 0 && (std::strcmp(name, "gtexture") == 0 || std::strcmp(name, "textureAtlas") == 0 ||
+                             std::strcmp(name, "texture") == 0 || std::strcmp(name, "tex") == 0)) {
+            texture = atlas_;
+        }
         if (texture == 0) texture = colortex_[0].texture;  // (a name this stage never uses)
         gl::Uniform1i(location, unit);
         gl::ActiveTexture(static_cast<gl::GLenum>(kTEXTURE0 + static_cast<gl::GLenum>(unit)));
@@ -1214,11 +1234,26 @@ void IrisPipeline::setUniforms(Pass& pass, const IrisFrame& frame, bool shadow) 
             found = pass.uniforms.emplace(computed_[i].name, gl::GetUniformLocation(pass.program, computed_[i].name.c_str())).first;
         }
         if (found->second < 0) continue;
-        const double value = i < computedNow_.size() ? computedNow_[i] : 0.0;
-        if (computed_[i].type == IrisComputedValue::Type::Float) {
-            gl::Uniform1f(found->second, static_cast<float>(value));
+        const auto value = i < computedNow_.size() ? computedNow_[i] : std::array<double, 4>{};
+        if (computed_[i].type != IrisComputedValue::Type::Float || computed_[i].components > 1) {
+            switch (computed_[i].components) {
+                case 4:
+                    gl::Uniform4f(found->second, static_cast<float>(value[0]), static_cast<float>(value[1]),
+                                  static_cast<float>(value[2]), static_cast<float>(value[3]));
+                    break;
+                case 3:
+                    gl::Uniform3f(found->second, static_cast<float>(value[0]), static_cast<float>(value[1]),
+                                  static_cast<float>(value[2]));
+                    break;
+                case 2:
+                    gl::Uniform2f(found->second, static_cast<float>(value[0]), static_cast<float>(value[1]));
+                    break;
+                default:
+                    gl::Uniform1i(found->second, static_cast<int>(value[0]));
+                    break;
+            }
         } else {
-            gl::Uniform1i(found->second, static_cast<int>(value));
+            gl::Uniform1f(found->second, static_cast<float>(value[0]));
         }
     }
 
@@ -1340,13 +1375,44 @@ void IrisPipeline::beginScene(int width, int height) {
     gl::DepthMask(gl::TRUE_);
 }
 
+void IrisPipeline::prepareMipmaps(const Pass& pass) {
+    // Iris's `const bool colortexNMipmapEnabled = true;` means the program samples that buffer
+    // with higher mip levels (textureLod / texture in a non-mipmapped way). A buffer the pack ever
+    // asks for keeps its min filter set to a mipmap filter, and its levels are generated right
+    // before each pass that reads them (the pass before that wrote the buffer with a plain filter).
+    std::array<bool, 16> wanted{};
+    for (const int index : pass.mipmaps) {
+        if (index >= 0 && index < 16) wanted[static_cast<std::size_t>(index)] = true;
+    }
+    for (int i = 0; i < 16; ++i) {
+        Target& target = colortex_[static_cast<std::size_t>(i)];
+        if (target.texture == 0) continue;
+        if (wanted[static_cast<std::size_t>(i)]) {
+            gl::ActiveTexture(kTEXTURE0);
+            gl::BindTexture(gl::TEXTURE_2D, target.texture);
+            gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_MIN_FILTER, static_cast<gl::GLint>(kLINEAR_MIPMAP_LINEAR));
+            gl::GenerateMipmap(gl::TEXTURE_2D);
+            target.mipmapped = true;
+        } else if (target.mipmapped) {
+            gl::ActiveTexture(kTEXTURE0);
+            gl::BindTexture(gl::TEXTURE_2D, target.texture);
+            gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_MIN_FILTER, static_cast<gl::GLint>(kLINEAR));
+            target.mipmapped = false;
+        }
+    }
+}
+
 void IrisPipeline::runFullscreenPass(Pass& pass, const IrisFrame& frame, bool toScreen) {
     if (pass.program == 0) return;
+    checkGl("runFullscreenPass");
+    prepareMipmaps(pass);
+    checkGl("runFullscreenPass mipmaps");
     if (compositeFbo_ == 0) gl::GenFramebuffers(1, &compositeFbo_);
     if (toScreen) {
         gl::BindFramebuffer(gl::FRAMEBUFFER, 0);
     } else {
         gl::BindFramebuffer(gl::FRAMEBUFFER, compositeFbo_);
+        checkGl("runFullscreenPass bind");
         std::vector<gl::GLenum> buffers;
         for (std::size_t slot = 0; slot < pass.targets.size(); ++slot) {
             const int index = pass.targets[slot];
@@ -1357,11 +1423,13 @@ void IrisPipeline::runFullscreenPass(Pass& pass, const IrisFrame& frame, bool to
                                      target.altTexture, 0);
             buffers.push_back(attachmentOf(static_cast<int>(slot)));
         }
+        checkGl("runFullscreenPass attach");
         for (std::size_t slot = pass.targets.size(); slot < 8; ++slot) {
             gl::FramebufferTexture2D(gl::FRAMEBUFFER, attachmentOf(static_cast<int>(slot)), gl::TEXTURE_2D, 0, 0);
         }
         if (buffers.empty()) return;
         gl::DrawBuffers(static_cast<gl::GLsizei>(buffers.size()), buffers.data());
+        checkGl("runFullscreenPass drawbuffers");
     }
     // The pass draws over the whole of the buffer it writes, which size.buffer.* may have made
     // smaller than the window.
@@ -1376,13 +1444,17 @@ void IrisPipeline::runFullscreenPass(Pass& pass, const IrisFrame& frame, bool to
     }
     gl::Viewport(0, 0, targetWidth, targetHeight);
     gl::UseProgram(pass.program);
+    checkGl("runFullscreenPass useprogram");
     setUniforms(pass, frame);
+    checkGl("runFullscreenPass uniforms");
     bindTextures(pass);
+    checkGl("runFullscreenPass textures");
     // (the pack's //sRGB: GL encodes what this program writes; the window is not an sRGB framebuffer,
     // so a final that asks for it writes the display-ready colour it computes either way)
     setSrgb(pass.srgb);
     beginTiming(pass.timing);
     drawFullscreen();
+    checkGl("runFullscreenPass draw");
     endTiming(pass.timing);
     setSrgb(false);
     if (!toScreen) {
@@ -1394,7 +1466,9 @@ void IrisPipeline::runFullscreenPass(Pass& pass, const IrisFrame& frame, bool to
             swapped[static_cast<std::size_t>(index)] = true;
             Target& target = colortex_[static_cast<std::size_t>(index)];
             std::swap(target.texture, target.altTexture);
+            std::swap(target.mipmapped, target.altMipmapped);
         }
+        checkGl("runFullscreenPass swap");
     }
 }
 
@@ -1406,7 +1480,9 @@ void IrisPipeline::runDeferred() {
     // Snapshot opaque-only depth into depthtex1 before translucent water writes to depthtex0.
     gl::BindFramebuffer(kREAD_FRAMEBUFFER, sceneFbo_);
     gl::BindFramebuffer(kDRAW_FRAMEBUFFER, opaqueDepthFbo_);
+    checkGl("runDeferred blit bind");
     gl::BlitFramebuffer(0, 0, width_, height_, 0, 0, width_, height_, gl::DEPTH_BUFFER_BIT, kNEAREST);
+    checkGl("runDeferred blit");
     gl::BindFramebuffer(gl::FRAMEBUFFER, 0);
 
     gl::Disable(gl::DEPTH_TEST);
@@ -1501,10 +1577,11 @@ void IrisPipeline::presentColortex0(int width, int height) {
     gl::UseProgram(0);
 }
 
-// setup: once a frame, before the shadow pass (Iris draws it over the buffers the frame starts from).
+// prepare/setup: once a frame, before the shadow pass and the gbuffers (Iris draws them over the
+// buffers the frame starts from; old OptiFine packs call the same program "prepare").
 void IrisPipeline::runSetupPasses() {
     bool any = false;
-    for (const Pass& pass : passes_) any = any || pass.name == "setup";
+    for (const Pass& pass : passes_) any = any || pass.name == "prepare" || pass.name == "setup";
     if (!any) return;
     gl::Disable(gl::DEPTH_TEST);
     gl::Disable(gl::CULL_FACE);
@@ -1512,7 +1589,7 @@ void IrisPipeline::runSetupPasses() {
     gl::Disable(gl::SCISSOR_TEST);
     gl::DepthMask(gl::FALSE_);
     for (Pass& pass : passes_) {
-        if (pass.name == "setup") runFullscreenPass(pass, frame_, false);
+        if (pass.name == "prepare" || pass.name == "setup") runFullscreenPass(pass, frame_, false);
     }
 }
 
@@ -1557,7 +1634,7 @@ void IrisPipeline::finishScene(int width, int height, const IrisFrame& frame) {
     bool presented = false;
     for (Pass& pass : passes_) {
         if (pass.program == 0) continue;
-        if (pass.name == "setup" || pass.name == "begin") continue;
+        if (pass.name == "prepare" || pass.name == "setup" || pass.name == "begin") continue;
         if (deferredAlreadyRun && pass.name.rfind("deferred", 0) == 0) continue;
         const bool toScreen = pass.name == "final";
         runFullscreenPass(pass, frame, toScreen);
@@ -2009,7 +2086,7 @@ bool IrisPipeline::use(Pass& pass, bool shadow) {
         static const char* const kExtraSamplers[] = {
             "noisetex", "depthtex0", "depthtex1", "depthtex2",
             "shadowtex0", "shadowtex1", "shadowcolor0", "shadowcolor1",
-            "gaux1", "gaux2", "gaux3", "gaux4",
+            "gaux1", "gaux2", "gaux3", "gaux4", "gcolor", "gdepth", "gnormal",
             "colortex0", "colortex1", "colortex2", "colortex3", "colortex4", "colortex5", "colortex6", "colortex7",
             "colortex8", "colortex9", "colortex10", "colortex11", "colortex12", "colortex13", "colortex14", "colortex15"};
         int unit = 2;

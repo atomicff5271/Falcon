@@ -146,13 +146,52 @@ void test_iris_computed_values() {
         }
         falcon::IrisFrame frame;
         frame.worldTime = 12000;
-        const std::vector<double> now = falcon::evaluateIrisValues(values, frame);
+        frame.viewWidth = 1920.0f;
+        frame.viewHeight = 1080.0f;
+        const std::vector<std::array<double, 4>> now = falcon::evaluateIrisValues(values, frame);
         CHECK(now.size() == 3);
         if (now.size() == 3) {
-            CHECK(std::fabs(now[0] - 0.25) < 1e-9);         // (half)
-            CHECK(std::fabs(now[1] - 0.375) < 1e-9);        // (the 1.18 branch, not the 99)
-            CHECK(std::fabs(now[2] - 0.70710678118) < 1e-6);  // (sin of the timeAngle)
+            CHECK(std::fabs(now[0][0] - 0.25) < 1e-9);         // (half)
+            CHECK(std::fabs(now[1][0] - 0.375) < 1e-9);        // (the 1.18 branch, not the 99)
+            CHECK(std::fabs(now[2][0] - 0.70710678118) < 1e-6);  // (sin of the timeAngle)
         }
+
+        // Vector uniform values (vec2/vec3/vec4) and the frame's view-space vectors and matrices.
+        const std::filesystem::path vectorFolder = std::filesystem::temp_directory_path() / "falcon_iris_uniforms_vectors_test";
+        std::filesystem::remove_all(vectorFolder, ec);
+        std::filesystem::create_directories(vectorFolder / "Vectors" / "shaders", ec);
+        {
+            std::ofstream out(vectorFolder / "Vectors" / "shaders" / "shaders.properties", std::ios::binary);
+            out << "uniform.vec2.res = vec2(viewWidth, viewHeight)\n"
+                   "variable.float.n = 1.0 / sqrt(sunPosition.x * sunPosition.x + sunPosition.y * sunPosition.y)\n"
+                   "uniform.vec3.dir = vec3(sunPosition.x * n, sunPosition.y * n, 0.0)\n"
+                   "uniform.float.proj = gbufferProjection.1.1\n"
+                   "uniform.float.smooth3 = smooth(0.75, 10, 10)\n";
+        }
+        falcon::ShaderPacks vectorPacks(vectorFolder);
+        const falcon::ShaderPackInfo* vectorPack = vectorPacks.find("Vectors");
+        CHECK(vectorPack != nullptr);
+        if (vectorPack != nullptr) {
+            const std::vector<falcon::IrisComputedValue> vectorValues = falcon::readIrisComputedValues(vectorPacks, *vectorPack);
+            CHECK(vectorValues.size() == 5);
+            if (vectorValues.size() == 5) {
+                CHECK(vectorValues[0].components == 2);
+                CHECK(vectorValues[2].components == 3);
+            }
+            falcon::IrisFrame vframe;
+            vframe.viewWidth = 854.0f;
+            vframe.viewHeight = 480.0f;
+            vframe.sunAngle = 0.0f;  // sun along +X in view space when the view is identity
+            vframe.projection.m[5] = 2.5f;
+            const std::vector<std::array<double, 4>> evaluated = falcon::evaluateIrisValues(vectorValues, vframe);
+            if (evaluated.size() == 5) {
+                CHECK(std::fabs(evaluated[0][0] - 854.0) < 1e-9 && std::fabs(evaluated[0][1] - 480.0) < 1e-9);
+                CHECK(std::fabs(evaluated[2][0] - 1.0) < 1e-9 && std::fabs(evaluated[2][1]) < 1e-9);
+                CHECK(std::fabs(evaluated[3][0] - 2.5) < 1e-9);
+                CHECK(std::fabs(evaluated[4][0] - 0.75) < 1e-9);
+            }
+        }
+        std::filesystem::remove_all(vectorFolder, ec);
     }
     std::filesystem::remove_all(folder, ec);
 }
@@ -413,6 +452,24 @@ void test_iris_gl31_source() {
         if (location == 0 && name == "custom") foundCustom = true;
     }
     CHECK(foundCustom);
+
+    // The generated full-screen vertex stage carries the interpolation qualifiers of every
+    // fragment input (combined declarations too), and a pack's own full-screen vertex shader
+    // gets the full-screen triangle in gl_Vertex/gl_MultiTexCoord0.
+    const std::string qualifierSource =
+        "#version 140\nnoperspective in vec2 texCoord;\nflat in vec3 upVec, sunVec, eastVec;\nvoid main() {}\n";
+    const std::string generated = falcon::irisFullscreenVertexSource(qualifierSource, true);
+    CHECK(generated.find("noperspective out vec2 texCoord;") != std::string::npos);
+    CHECK(generated.find("flat out vec3 upVec;") != std::string::npos);
+    CHECK(generated.find("flat out vec3 eastVec;") != std::string::npos);
+    program.vertexSource = "varying vec2 uv;\nvoid main() { uv = gl_MultiTexCoord0.xy; gl_Position = ftransform(); }\n";
+    program.fullscreen = true;
+    falcon::IrisShaderBindings fullscreenBindings;
+    const std::string fullscreenVertex = falcon::irisProgramSource(program, true, false, true, &fullscreenBindings, true);
+    CHECK(fullscreenVertex.find("irisFullscreenMvp") != std::string::npos);
+    CHECK(fullscreenVertex.find("gl_VertexID") != std::string::npos);
+    CHECK(fullscreenVertex.find("gl_ModelViewProjectionMatrix") != std::string::npos);
+    program.fullscreen = false;
 
     // The 3.3 path is unchanged.
     const std::string modern = falcon::irisProgramSource(program, false);

@@ -20,6 +20,7 @@ struct ProgramSpec {
 
 std::vector<ProgramSpec> allPrograms() {
     std::vector<ProgramSpec> programs;
+    programs.push_back({"prepare", false, true});
     programs.push_back({"setup", false, true});
     programs.push_back({"begin", false, true});
     for (const char* name : {"shadow", "shadow_solid", "shadow_cutout", "shadow_water", "shadow_entities",
@@ -49,6 +50,18 @@ std::string upperCase(std::string text) {
     std::transform(text.begin(), text.end(), text.begin(),
                    [](unsigned char c) { return static_cast<char>(std::toupper(c)); });
     return text;
+}
+
+// "const bool colortex1MipmapEnabled = true;" (a pack asks for mipmaps of a buffer it samples).
+bool mipmapOf(const std::string& source, int index) {
+    const std::string key = "colortex" + std::to_string(index) + "MipmapEnabled";
+    std::size_t pos = source.find(key);
+    if (pos == std::string::npos) return false;
+    pos = source.find('=', pos);
+    if (pos == std::string::npos) return false;
+    ++pos;
+    while (pos < source.size() && std::isspace(static_cast<unsigned char>(source[pos])) != 0) ++pos;
+    return source.compare(pos, 4, "true") == 0;
 }
 
 // "composite12" is COMPOSITE12, and also COMPOSITE: packs write either, and Iris defines both.
@@ -331,8 +344,11 @@ const char* const kIntroduce = R"GLSL(#version 330 core
 // pack's own replaced by wrappers of another name, not by `texture` itself: a pack like BSL
 // declares `uniform sampler2D texture;`, and that variable would hide the function of the name.
 vec4 irisTexture2D(sampler2D s, vec2 c) { return texture(s, c); }
+vec4 irisTexture2D(sampler2D s, vec2 c, float bias) { return texture(s, c, bias); }
 vec4 irisTexture3D(sampler3D s, vec3 c) { return texture(s, c); }
+vec4 irisTexture3D(sampler3D s, vec3 c, float bias) { return texture(s, c, bias); }
 vec4 irisTextureCube(samplerCube s, vec3 c) { return texture(s, c); }
+vec4 irisTextureCube(samplerCube s, vec3 c, float bias) { return texture(s, c, bias); }
 vec4 irisTexture2DProj(sampler2D s, vec3 c) { return textureProj(s, c); }
 vec4 irisTexture2DProj(sampler2D s, vec4 c) { return textureProj(s, c); }
 vec4 irisTexture2DLod(sampler2D s, vec2 c, float lod) { return textureLod(s, c, lod); }
@@ -541,6 +557,40 @@ const mat4 irisTextureMatrices[4] = mat4[4](mat4(1.0), mat4(1.0), mat4(1.0), mat
 
 )GLSL";
 
+// The vertex stage of an old OptiFine full-screen program (composite/deferred/final .vsh): the
+// fixed-function names it writes are fed the same full-screen triangle the generated vertex shader
+// draws. gl_Vertex.xy and gl_MultiTexCoord0.xy are the quad coordinate in 0..1 over the visible
+// screen (and 0..2 over the oversized triangle, so the clipped edges interpolate cleanly), and
+// gl_ModelViewProjectionMatrix / ftransform() map 0..1 to the NDC square.
+const char* const kFullscreenVertexDeclarations = R"GLSL(
+#define varying out
+const mat4 irisFullscreenTextureMatrices[4] = mat4[4](mat4(1.0), mat4(1.0), mat4(1.0), mat4(1.0));
+const mat4 irisFullscreenMvp = mat4(2.0, 0.0, 0.0, 0.0,
+                                    0.0, 2.0, 0.0, 0.0,
+                                    0.0, 0.0, 1.0, 0.0,
+                                    -1.0, -1.0, 0.0, 1.0);
+vec2 irisFullscreenCoord() {
+    return vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));
+}
+#define gl_Vertex vec4(irisFullscreenCoord(), 0.0, 1.0)
+#define gl_Color vec4(1.0)
+#define gl_Normal vec3(0.0, 0.0, 1.0)
+#define gl_MultiTexCoord0 vec4(irisFullscreenCoord(), 0.0, 1.0)
+#define gl_MultiTexCoord1 vec4(0.0, 0.0, 0.0, 1.0)
+#define mc_Entity vec4(0.0)
+#define mc_midTexCoord vec4(irisFullscreenCoord(), 0.0, 1.0)
+#define at_tangent vec4(1.0, 0.0, 0.0, 1.0)
+#define gl_ModelViewMatrix modelViewMatrix
+#define gl_ModelViewMatrixInverse modelViewMatrixInverse
+#define gl_ProjectionMatrix irisFullscreenMvp
+#define gl_ProjectionMatrixInverse irisFullscreenMvp
+#define gl_ModelViewProjectionMatrix irisFullscreenMvp
+#define gl_TextureMatrix irisFullscreenTextureMatrices
+#define gl_NormalMatrix mat3(gbufferModelView)
+#define ftransform() (irisFullscreenMvp * gl_Vertex)
+
+)GLSL";
+
 const char* const kFragmentDeclarations = R"GLSL(
 #define gl_FragData irisFragData
 #define gl_FragColor irisFragData[0]
@@ -743,7 +793,10 @@ IrisProperties readIrisProperties(const ShaderPacks& packs, const ShaderPackInfo
 }
 
 std::vector<IrisProgram> readIrisPrograms(const ShaderPacks& packs, const ShaderPackInfo& pack) {
-    const auto readFile = [&packs, &pack](const std::string& path) {
+    // shaders/world0/ overrides shaders/ for the overworld, as it does in Iris and OptiFine: packs
+    // like MakeUp and Mellow keep their overworld programs there and the generic ones at the root.
+    const auto readFile = [&packs, &pack](const std::string& path) -> std::optional<std::string> {
+        if (auto world = packs.readShaderFile(pack, "shaders/world0/" + path)) return world;
         return packs.readShaderFile(pack, "shaders/" + path);
     };
 
@@ -795,7 +848,12 @@ std::vector<IrisProgram> readIrisPrograms(const ShaderPacks& packs, const Shader
                 program.fragmentFile = "shaders/" + programFile;
                 program.fragmentSource = std::move(result.source);
             }
-            if (!program.vertexSource.empty() || !program.fragmentSource.empty()) programs.push_back(std::move(program));
+            if (!program.vertexSource.empty() || !program.fragmentSource.empty()) {
+                for (int i = 0; i < 16; ++i) {
+                    if (mipmapOf(program.vertexSource, i) || mipmapOf(program.fragmentSource, i)) program.mipmaps.push_back(i);
+                }
+                programs.push_back(std::move(program));
+            }
             continue;
         }
 
@@ -822,7 +880,12 @@ std::vector<IrisProgram> readIrisPrograms(const ShaderPacks& packs, const Shader
                 program.fragmentSource = std::move(result.source);
             }
         }
-        if (!program.vertexSource.empty() || !program.fragmentSource.empty()) programs.push_back(std::move(program));
+        if (!program.vertexSource.empty() || !program.fragmentSource.empty()) {
+            for (int i = 0; i < 16; ++i) {
+                if (mipmapOf(program.vertexSource, i) || mipmapOf(program.fragmentSource, i)) program.mipmaps.push_back(i);
+            }
+            programs.push_back(std::move(program));
+        }
     }
     return programs;
 }
@@ -1048,7 +1111,8 @@ void stripLayoutLocations(std::string& source, bool vertex, IrisShaderBindings& 
 
 }  // namespace
 
-std::string irisProgramSource(const IrisProgram& program, bool vertex, bool sprite, bool compatibility, IrisShaderBindings* bindings) {
+std::string irisProgramSource(const IrisProgram& program, bool vertex, bool sprite, bool compatibility, IrisShaderBindings* bindings,
+                              bool fullscreenVertex) {
     std::string body = vertex ? program.vertexSource : program.fragmentSource;
     if (vertex) {
         for (const char* name : {"mc_Entity", "mc_midTexCoord", "at_tangent", "vaPosition", "vaUV0", "vaColor", "vaUV2", "falconBlockId",
@@ -1080,7 +1144,7 @@ std::string irisProgramSource(const IrisProgram& program, bool vertex, bool spri
         source += std::string(declaration.text) + "\n";
     }
     if (vertex) {
-        source += sprite ? kSpriteVertexDeclarations : kVertexDeclarations;
+        source += fullscreenVertex ? kFullscreenVertexDeclarations : (sprite ? kSpriteVertexDeclarations : kVertexDeclarations);
     } else {
         source += compatibility ? kFragmentDeclarationsCompat : kFragmentDeclarations;
     }

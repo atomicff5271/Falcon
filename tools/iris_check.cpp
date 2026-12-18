@@ -84,12 +84,16 @@ bool linkProgram(falcon::gl::GLuint vertex, falcon::gl::GLuint fragment, const f
 
 // With FALCON_DUMP_GLSL=<folder>, a source that failed to compile is written there, so the line a
 // driver names can be read.
+std::string sourceFor(const falcon::IrisProgram& program, bool vertex, bool compatibility, falcon::IrisShaderBindings* bindings = nullptr) {
+    return falcon::irisProgramSource(program, vertex, program.sprite, compatibility, bindings, vertex && program.fullscreen);
+}
+
 void dump(const falcon::IrisProgram& program, bool vertex, bool compatibility) {
     const char* folder = std::getenv("FALCON_DUMP_GLSL");
     if (folder == nullptr) return;
     const std::string path = std::string(folder) + "/falcon_" + program.name + (vertex ? "_vert.glsl" : "_frag.glsl");
     std::ofstream out(path, std::ios::binary);
-    out << falcon::irisProgramSource(program, vertex, program.sprite, compatibility);
+    out << sourceFor(program, vertex, compatibility);
 }
 
 }  // namespace
@@ -162,7 +166,7 @@ int main(int argc, char** argv) {
         std::string vertexSource;
         if (!program.vertexSource.empty()) {
             ++stages;
-            vertexSource = falcon::irisProgramSource(program, true, program.sprite, compatibility, &vertexBindings);
+            vertexSource = sourceFor(program, true, compatibility, &vertexBindings);
             vertex = compileShader(falcon::gl::VERTEX_SHADER, vertexSource, vertexErrors);
             std::printf("  vertex    %s\n", vertex != 0 ? "ok" : "FAILED");
             if (vertex == 0) {
@@ -178,7 +182,7 @@ int main(int argc, char** argv) {
         std::string fragmentSource;
         if (!program.fragmentSource.empty()) {
             ++stages;
-            fragmentSource = falcon::irisProgramSource(program, false, false, compatibility, &fragmentBindings);
+            fragmentSource = falcon::irisProgramSource(program, false, false, compatibility, &fragmentBindings, false);
             fragment = compileShader(falcon::gl::FRAGMENT_SHADER, fragmentSource, fragmentErrors);
             std::printf("  fragment  %s\n", fragment != 0 ? "ok" : "FAILED");
             if (fragment == 0) {

@@ -760,6 +760,8 @@ IrisFrame GameSession::irisFrame(int framebufferWidth, int framebufferHeight, fl
     frame.camera = {static_cast<float>(cam.x), static_cast<float>(cam.y), static_cast<float>(cam.z)};
     frame.nearPlane = 0.05f;
     frame.farPlane = renderer_.farPlane();
+    frame.viewWidth = static_cast<float>(framebufferWidth);
+    frame.viewHeight = static_cast<float>(framebufferHeight);
     frame.time = seconds;
     frame.frameTime = 1.0f / 60.0f;
     frame.frameCounter = frameCounter;

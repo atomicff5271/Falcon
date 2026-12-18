@@ -20,6 +20,10 @@ struct IrisFrame {
     std::array<float, 3> camera{};
     std::array<float, 3> fogColor{};
     std::array<float, 3> skyColor{};
+    float viewWidth = 0.0f;    // framebuffer width in pixels (what viewWidth in the shaders is)
+    float viewHeight = 0.0f;
+    Matrix4f viewInverse = Matrix4f::identity();
+    Matrix4f projectionInverse = Matrix4f::identity();
     float time = 0.0f;         // seconds the world has been open
     float frameTime = 0.02f;   // seconds the last frame took
     float sunAngle = 0.0f;     // radians: 0 at sunrise, pi/2 at noon
@@ -197,6 +201,7 @@ private:
         std::string name;
         gl::GLuint program = 0;
         std::vector<int> targets;  // the colortex each fragment output goes to (DRAWBUFFERS)
+        std::vector<int> mipmaps;  // colortexN the program asks to sample with mipmaps
         gl::GLuint fbo = 0;
         bool geometry = false;     // drawn over the world's own vertices, with the scene depth attached
         gl::GLuint texture0 = 0;   // the picture bound as `texture` (0: the block atlas)
@@ -219,6 +224,8 @@ private:
         int width = 0;
         int height = 0;
         bool srgb = false;  // the pack's //sRGB made this buffer sRGB (GL encodes writes to it)
+        bool mipmapped = false;  // its current min filter asks for mipmaps (set by a MipmapEnabled pass)
+        bool altMipmapped = false;
     };
 
     struct CopyPass {
@@ -232,6 +239,7 @@ private:
     void ensureAlt(Target& target);
     void clearColortex(const std::array<bool, 16>& mask);
     void runFullscreenPass(Pass& pass, const IrisFrame& frame, bool toScreen);
+    void prepareMipmaps(const Pass& pass);
     void runSetupPasses();
     void runBeginPasses();
     bool buildPass(const IrisProgram& program, Pass& pass, std::string& error, bool fullscreen, bool sprite = false);
@@ -325,7 +333,7 @@ private:
     Matrix4f shadowViewInverse_ = Matrix4f::identity();
     Matrix4f shadowProjectionInverse_ = Matrix4f::identity();
     std::vector<IrisComputedValue> computed_;
-    std::vector<double> computedNow_;
+    std::vector<std::array<double, 4>> computedNow_;
     Matrix4f shadowView_ = Matrix4f::identity();
     Matrix4f shadowProjection_ = Matrix4f::identity();
     gl::GLuint shadowFbo_ = 0;

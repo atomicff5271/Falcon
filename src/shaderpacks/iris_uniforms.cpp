@@ -212,8 +212,10 @@ double callFunction(const std::string& name, const std::vector<double>& args) {
         return 0.0;
     }
     // (Iris fades a value in and out over `fadeUp`/`fadeDown` frames; without the history of the
-    // frames before this one, the value it is heading for is the value it has.)
-    if (name == "smooth") return arg(1);
+    // frames before this one, the value it is heading for is the value it has. A leading frame-id
+    // argument is optional: smooth(3, value, up, down) as BSL writes it, or smooth(value, up, down).)
+    if (name == "smooth") return args.size() >= 4 ? arg(1) : arg(0);
+    if (name == "fmod") return arg(1) == 0.0 ? 0.0 : std::fmod(arg(0), arg(1));
     if (name == "clamp") return std::clamp(arg(0), arg(1), arg(2));
     if (name == "min") return std::min(arg(0), arg(1));
     if (name == "max") return std::max(arg(0), arg(1));
@@ -284,9 +286,9 @@ double evaluateIrisExpression(const std::string& expression, const std::vector<s
     return parser.expression();
 }
 
-std::vector<double> evaluateIrisValues(const std::vector<IrisComputedValue>& values, const IrisFrame& frame) {
+std::vector<std::array<double, 4>> evaluateIrisValues(const std::vector<IrisComputedValue>& values, const IrisFrame& frame) {
     Variables variables = baseVariables();
-    const auto set = [&variables](const char* name, double value) { variables.named[name] = value; };
+    const auto set = [&variables](const std::string& name, double value) { variables.named[name] = value; };
     set("worldTime", frame.worldTime);
     set("worldDay", frame.worldDay);
     // (the 0..1 day Iris gives the shaders: what sunAngle is in the programs themselves)
@@ -309,28 +311,129 @@ std::vector<double> evaluateIrisValues(const std::vector<IrisComputedValue>& val
     set("moonPhase", 0.0);
     set("near", frame.nearPlane);
     set("far", frame.farPlane);
-    set("aspectRatio", 1.0);  // (filled in by the pipeline, which knows the picture's size)
+    set("viewWidth", frame.viewWidth);
+    set("viewHeight", frame.viewHeight);
+    set("aspectRatio", frame.viewHeight > 0.0f ? static_cast<double>(frame.viewWidth) / static_cast<double>(frame.viewHeight) : 1.0);
     set("cameraPosition.x", frame.camera[0]);
     set("cameraPosition.y", frame.camera[1]);
     set("cameraPosition.z", frame.camera[2]);
+    set("previousCameraPosition.x", frame.camera[0]);
+    set("previousCameraPosition.y", frame.camera[1]);
+    set("previousCameraPosition.z", frame.camera[2]);
+    set("fogColor.r", frame.fogColor[0]);
+    set("fogColor.g", frame.fogColor[1]);
+    set("fogColor.b", frame.fogColor[2]);
+    set("skyColor.r", frame.skyColor[0]);
+    set("skyColor.g", frame.skyColor[1]);
+    set("skyColor.b", frame.skyColor[2]);
     set("eyeBrightness.x", frame.eyeBlockLight * 16.0);
     set("eyeBrightness.y", frame.eyeSkyLight * 16.0);
     set("eyeBrightnessSmooth.x", frame.eyeBlockLight * 16.0);
     set("eyeBrightnessSmooth.y", frame.eyeSkyLight * 16.0);
     set("heldBlockLightValue", 0.0);
     set("biome", 0.0);  // (Falcon's levels are not divided into biomes the game publishes ids for)
-    set("viewWidth", 0.0);
-    set("viewHeight", 0.0);
     set("renderStage", 0.0);
+    set("lightningBoltPosition.w", 0.0);
 
-    std::vector<double> out(values.size(), 0.0);
+    // The sun, moon and up vectors in view space, as the uniform values are.
+    const float* view = frame.view.m.data();
+    const auto toView = [view](float x, float y, float z) {
+        return std::array<double, 3>{view[0] * x + view[4] * y + view[8] * z, view[1] * x + view[5] * y + view[9] * z,
+                                     view[2] * x + view[6] * y + view[10] * z};
+    };
+    const double cosine = std::cos(static_cast<double>(frame.sunAngle));
+    const double sine = std::sin(static_cast<double>(frame.sunAngle));
+    const auto sun = toView(static_cast<float>(cosine), static_cast<float>(sine), 0.0f);
+    const bool day = sine >= 0.0;
+    const auto up = toView(0.0f, 1.0f, 0.0f);
+    const char* const xyz[] = {"x", "y", "z"};
+    for (int c = 0; c < 3; ++c) {
+        set(std::string("sunPosition.") + xyz[c], sun[static_cast<std::size_t>(c)]);
+        set(std::string("moonPosition.") + xyz[c], -sun[static_cast<std::size_t>(c)]);
+        set(std::string("shadowLightPosition.") + xyz[c], day ? sun[static_cast<std::size_t>(c)] : -sun[static_cast<std::size_t>(c)]);
+        set(std::string("upPosition.") + xyz[c], up[static_cast<std::size_t>(c)]);
+    }
+    const auto setMatrix = [&set](const char* name, const Matrix4f& matrix) {
+        for (int column = 0; column < 4; ++column) {
+            for (int row = 0; row < 4; ++row) {
+                set(std::string(name) + "." + std::to_string(column) + "." + std::to_string(row),
+                    matrix.m[static_cast<std::size_t>(column * 4 + row)]);
+            }
+        }
+    };
+    setMatrix("gbufferModelView", frame.view);
+    setMatrix("gbufferModelViewInverse", frame.viewInverse);
+    setMatrix("gbufferProjection", frame.projection);
+    setMatrix("gbufferProjectionInverse", frame.projectionInverse);
+    setMatrix("gbufferPreviousModelView", frame.view);
+    setMatrix("gbufferPreviousProjection", frame.projection);
+
+    std::vector<std::array<double, 4>> out(values.size());
     for (std::size_t i = 0; i < values.size(); ++i) {
-        Parser parser{values[i].expression, variables};
-        const double value = parser.expression();
-        out[i] = value;
-        if (!values[i].name.empty()) variables.named[values[i].name] = value;
+        if (values[i].components > 1 && !values[i].componentExpressions.empty()) {
+            for (std::size_t c = 0; c < values[i].componentExpressions.size() && c < 4; ++c) {
+                Parser parser{values[i].componentExpressions[c], variables};
+                out[i][c] = parser.expression();
+            }
+        } else {
+            Parser parser{values[i].expression, variables};
+            out[i][0] = parser.expression();
+        }
+        if (!values[i].name.empty()) {
+            variables.named[values[i].name] = out[i][0];
+            if (values[i].components > 1) {
+                const char* const fields[] = {"x", "y", "z", "w"};
+                for (int c = 0; c < values[i].components && c < 4; ++c) {
+                    variables.named[values[i].name + "." + fields[c]] = out[i][static_cast<std::size_t>(c)];
+                }
+            }
+        }
     }
     return out;
+}
+
+// Splits "vec3(a, b, c)" into its top-level arguments (nullopt for anything else).
+bool splitVectorConstructor(const std::string& expression, int components, std::vector<std::string>& out) {
+    auto trimLocal = [](const std::string& text) {
+        const std::size_t first = text.find_first_not_of(" \t\r\n");
+        if (first == std::string::npos) return std::string();
+        const std::size_t last = text.find_last_not_of(" \t\r\n");
+        return text.substr(first, last - first + 1);
+    };
+    const std::string expr = trimLocal(expression);
+    const std::string prefix = "vec" + std::to_string(components) + "(";
+    if (expr.rfind(prefix, 0) != 0 || expr.back() != ')') return false;
+    // (the closing parenthesis must be the one matching the opening one)
+    int depth = 0;
+    std::size_t closing = std::string::npos;
+    for (std::size_t i = prefix.size() - 1; i < expr.size(); ++i) {
+        if (expr[i] == '(') ++depth;
+        else if (expr[i] == ')') {
+            --depth;
+            if (depth == 0) {
+                closing = i;
+                break;
+            }
+        }
+    }
+    if (closing != expr.size() - 1) return false;
+    out.clear();
+    std::size_t start = prefix.size();
+    depth = 0;
+    for (std::size_t i = prefix.size(); i < closing; ++i) {
+        if (expr[i] == '(') ++depth;
+        else if (expr[i] == ')') --depth;
+        else if (expr[i] == ',' && depth == 0) {
+            out.push_back(trimLocal(expr.substr(start, i - start)));
+            start = i + 1;
+        }
+    }
+    out.push_back(trimLocal(expr.substr(start, closing - start)));
+    if (static_cast<int>(out.size()) != components) {
+        out.clear();
+        return false;
+    }
+    return true;
 }
 
 std::vector<IrisComputedValue> readIrisComputedValues(const ShaderPacks& packs, const ShaderPackInfo& pack) {
@@ -422,11 +525,24 @@ std::vector<IrisComputedValue> readIrisComputedValues(const ShaderPacks& packs, 
         const std::string expression = trim(line.substr(equals + 1));
         if (name.empty() || expression.empty()) continue;
         IrisComputedValue::Type kind = IrisComputedValue::Type::Float;
+        int components = 1;
         if (type == "float") kind = IrisComputedValue::Type::Float;
         else if (type == "int") kind = IrisComputedValue::Type::Int;
         else if (type == "bool") kind = IrisComputedValue::Type::Bool;
-        else continue;  // (a vector value: no pack Falcon supports writes one yet)
-        out.push_back(IrisComputedValue{name, isVariable, kind, expression});
+        else if (type == "vec2") components = 2;
+        else if (type == "vec3") components = 3;
+        else if (type == "vec4") components = 4;
+        else continue;  // (a type this build does not know)
+        IrisComputedValue value;
+        value.name = name;
+        value.variable = isVariable;
+        value.type = kind;
+        value.expression = expression;
+        if (components > 1) {
+            if (!splitVectorConstructor(expression, components, value.componentExpressions)) continue;
+            value.components = components;
+        }
+        out.push_back(std::move(value));
     }
     return out;
 }

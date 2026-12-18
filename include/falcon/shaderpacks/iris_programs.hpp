@@ -34,6 +34,9 @@ struct IrisProgram {
     bool srgb = false;
     // The colortex each fragment output writes, from the program's /* DRAWBUFFERS:012 */ comment.
     std::vector<int> drawBuffers;
+    // colortexN the program asks to have mipmaps (const bool colortexNMipmapEnabled = true): they
+    // are generated before the program draws so textureLod()/texture() can read higher levels.
+    std::vector<int> mipmaps;
     // shaders.properties' blend.<name>[.<buffer>]=on/off: whether that output is blended. Key -1 is
     // the whole program (blend.gbuffers_water=on), otherwise the colortex index. A program with no
     // entry uses the renderer's default (on for water, clouds and the other translucent stages).
@@ -86,10 +89,11 @@ struct IrisProperties {
 
 [[nodiscard]] IrisProperties readIrisProperties(const ShaderPacks& packs, const ShaderPackInfo& pack);
 
-// Every program the pack has, in the order Iris runs them: setup, begin, the shadow programs, the
-// gbuffers, the deferred ones, the composite ones and final. Both layouts are read: the current
-// one (shaders/program/<name>.glsl, each file holding its stages under VERTEX_SHADER and
-// FRAGMENT_SHADER) and the older one (shaders/<name>.vsh and .fsh).
+// Every program the pack has, in the order Iris runs them: prepare/setup, begin, the shadow
+// programs, the gbuffers, the deferred ones, the composite ones and final. Both layouts are read:
+// the current one (shaders/program/<name>.glsl, each file holding its stages under VERTEX_SHADER
+// and FRAGMENT_SHADER) and the older one (shaders/<name>.vsh and .fsh), with shaders/world0/
+// overriding shaders/ for the overworld as OptiFine and Iris do.
 [[nodiscard]] std::vector<IrisProgram> readIrisPrograms(const ShaderPacks& packs, const ShaderPackInfo& pack);
 
 // Custom textures declared in shaders/shaders.properties (texture.<sampler> or texture.<stage>.<sampler>).
@@ -108,11 +112,13 @@ struct IrisShaderBindings {
 // fixed-function names old packs write (gl_Vertex, ftransform, texture2D, ...), then the pack.
 // `sprite` selects the standard Iris vertex stream (at_pos/at_uv/at_color/at_normal/at_light)
 // instead of the game's packed chunk stream: the clouds, weather and every non-chunk gbuffer.
+// `fullscreenVertex` puts the full-screen triangle coordinates in gl_Vertex/gl_MultiTexCoord0
+// instead (for a pack's own composite/final vertex shader).
 // `compatibility` emits `#version 140`, removes layout(location) qualifiers (filling `bindings`),
 // turns gl_FragData[]/gl_FragColor into separate fragment outputs and strips extension directives
 // for OpenGL 3.1 drivers such as the Intel HD 3000.
 [[nodiscard]] std::string irisProgramSource(const IrisProgram& program, bool vertex, bool sprite = false, bool compatibility = false,
-                                             IrisShaderBindings* bindings = nullptr);
+                                             IrisShaderBindings* bindings = nullptr, bool fullscreenVertex = false);
 
 // The vertex shader Iris gives a full-screen program: the quad covering the screen, with the
 // texture coordinates and flat values (`upVec`, `sunVec`, ...) the pack's fragment shader reads.
