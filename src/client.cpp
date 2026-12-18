@@ -549,9 +549,9 @@ int Client::run() {
             falcon::log::line("shaders: '%s' needs the OpenGL renderer; the Vulkan one cannot run it\n", id.c_str());
             return;
         }
-        if (!gl::contextAtLeast(3, 3)) {
+        if (!gl::contextAtLeast(3, 1)) {
             shaderPipeline.clear();
-            falcon::log::line("shaders: shader packs need OpenGL 3.3, this driver has OpenGL %d.%d; drawing without packs\n", gl::contextMajor, gl::contextMinor);
+            falcon::log::line("shaders: shader packs need OpenGL 3.1, this driver has OpenGL %d.%d; drawing without packs\n", gl::contextMajor, gl::contextMinor);
             return;
         }
         const ShaderPackInfo* pack = shaderPacks.find(id);
@@ -562,6 +562,9 @@ int Client::run() {
         }
         // An Iris/OptiFine pack: its own programs, preprocessed and compiled, over its colortex buffers.
         if (pack->iris) {
+            if (!gl::contextAtLeast(3, 3)) {
+                falcon::log::line("shaders: OpenGL %d.%d compatibility mode for '%s' (GLSL 1.40)\n", gl::contextMajor, gl::contextMinor, pack->name.c_str());
+            }
             std::string error;
             if (shaderPipeline.setIrisPrograms(readIrisPrograms(shaderPacks, *pack), pack->name, error)) {
                 // (after load(): the pack's switches, const values and buffer sizes belong to that pack)

@@ -225,6 +225,7 @@ void test_now_playing_toast();
 void test_zip_archive();
 void test_glsl_preprocessor();
 void test_shader_pack_layouts();
+void test_iris_gl31_source();
 void test_iris_computed_values();
 void test_iris_program_flags();
 void test_iris_block_ids();

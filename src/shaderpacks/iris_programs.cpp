@@ -549,6 +549,22 @@ layout(location = 0) out vec4 irisFragData[8];
 
 )GLSL";
 
+// GLSL 1.40 cannot use layout(location) and has no output arrays: the compatibility path rewrites
+// gl_FragData[n]/gl_FragColor to these separate outputs and binds each one before linking.
+const char* const kFragmentDeclarationsCompat = R"GLSL(
+#define gl_FragColor irisFragData0
+#define varying in
+out vec4 irisFragData0;
+out vec4 irisFragData1;
+out vec4 irisFragData2;
+out vec4 irisFragData3;
+out vec4 irisFragData4;
+out vec4 irisFragData5;
+out vec4 irisFragData6;
+out vec4 irisFragData7;
+
+)GLSL";
+
 // "colortex3", "gcolor", "gaux1": the colortex index a blend line names, or -1 when it names none.
 int bufferIndexOf(const std::string& name) {
     if (name.rfind("colortex", 0) == 0) {
@@ -832,7 +848,207 @@ std::string stripAttributeDeclaration(std::string source, const std::string& nam
     return source;
 }
 
-std::string irisProgramSource(const IrisProgram& program, bool vertex, bool sprite) {
+namespace {
+
+bool isCompatIdentStart(char c) { return std::isalpha(static_cast<unsigned char>(c)) != 0 || c == '_'; }
+bool isCompatIdentChar(char c) { return std::isalnum(static_cast<unsigned char>(c)) != 0 || c == '_'; }
+
+// Drops #extension directives from a pack body: they are emitted after the declarations this
+// environment prepends (GLSL requires them before any tokens), and GLSL 1.40 has the texture
+// lookup functions the old ARB_shader_texture_lod extension provided.
+std::string stripExtensionDirectives(const std::string& source) {
+    std::string out;
+    out.reserve(source.size());
+    std::size_t start = 0;
+    while (start <= source.size()) {
+        const std::size_t end = source.find('\n', start);
+        const std::size_t lineEnd = end == std::string::npos ? source.size() : end;
+        const std::string line = source.substr(start, lineEnd - start);
+        const std::size_t first = line.find_first_not_of(" \t\r");
+        if (first == std::string::npos || line.compare(first, 10, "#extension") != 0) {
+            out += line;
+            if (end != std::string::npos) out.push_back('\n');
+        }
+        if (end == std::string::npos) break;
+        start = end + 1;
+    }
+    return out;
+}
+
+// Rewrites gl_FragData[n] and gl_FragColor to the separate GLSL 1.40 outputs. Returns the highest
+// output index written (-1 when the program uses none).
+int rewriteLegacyFragmentOutputs(std::string& source) {
+    std::string out;
+    out.reserve(source.size() + 32);
+    int highest = -1;
+    std::size_t i = 0;
+    while (i < source.size()) {
+        const char c = source[i];
+        if (!isCompatIdentStart(c)) {
+            out.push_back(c);
+            ++i;
+            continue;
+        }
+        std::size_t end = i + 1;
+        while (end < source.size() && isCompatIdentChar(source[end])) ++end;
+        const std::string word = source.substr(i, end - i);
+        if (word == "gl_FragColor") {
+            out += "irisFragData0";
+            highest = std::max(highest, 0);
+            i = end;
+            continue;
+        }
+        if (word == "gl_FragData" || word == "irisFragData") {
+            std::size_t p = end;
+            while (p < source.size() && std::isspace(static_cast<unsigned char>(source[p])) != 0) ++p;
+            if (p < source.size() && source[p] == '[') {
+                ++p;
+                while (p < source.size() && std::isspace(static_cast<unsigned char>(source[p])) != 0) ++p;
+                int index = -1;
+                while (p < source.size() && std::isdigit(static_cast<unsigned char>(source[p])) != 0) {
+                    index = (index < 0 ? 0 : index) * 10 + (source[p] - '0');
+                    ++p;
+                }
+                while (p < source.size() && std::isspace(static_cast<unsigned char>(source[p])) != 0) ++p;
+                if (index >= 0 && p < source.size() && source[p] == ']') {
+                    ++p;
+                    if (index > 7) index = 7;
+                    out += "irisFragData" + std::to_string(index);
+                    highest = std::max(highest, index);
+                    i = p;
+                    continue;
+                }
+            }
+        }
+        out += word;
+        i = end;
+    }
+    source = std::move(out);
+    return highest;
+}
+
+// Removes `layout(location = N)` from declarations and records the binding, for a driver whose
+// GLSL has no layout qualifiers. Other layout(...) qualifiers are left as they are (a pack feature
+// that needs them will fail to compile and be skipped as a pass).
+void stripLayoutLocations(std::string& source, bool vertex, IrisShaderBindings& bindings) {
+    std::string out;
+    out.reserve(source.size());
+    std::size_t start = 0;
+    while (start <= source.size()) {
+        const std::size_t end = source.find('\n', start);
+        const std::size_t lineEnd = end == std::string::npos ? source.size() : end;
+        std::string line = source.substr(start, lineEnd - start);
+        const std::size_t comment = line.find("//");
+        bool changed = false;
+        unsigned location = 0;
+        bool haveLocation = false;
+        std::size_t pos = 0;
+        while ((pos = line.find("layout", pos)) != std::string::npos) {
+            if (comment != std::string::npos && pos > comment) break;
+            const bool leftOk = pos == 0 || !isCompatIdentChar(line[pos - 1]);
+            const bool rightOk = pos + 6 >= line.size() || !isCompatIdentChar(line[pos + 6]);
+            if (!leftOk || !rightOk) {
+                pos += 6;
+                continue;
+            }
+            std::size_t p = pos + 6;
+            while (p < line.size() && std::isspace(static_cast<unsigned char>(line[p])) != 0) ++p;
+            if (p >= line.size() || line[p] != '(') {
+                pos += 6;
+                continue;
+            }
+            const std::size_t close = line.find(')', p);
+            if (close == std::string::npos) break;
+            const std::string inside = line.substr(p + 1, close - p - 1);
+            const std::size_t locKey = inside.find("location");
+            if (locKey == std::string::npos) {
+                pos = close + 1;
+                continue;
+            }
+            std::size_t eq = inside.find('=', locKey + 8);
+            if (eq == std::string::npos) {
+                pos = close + 1;
+                continue;
+            }
+            unsigned value = 0;
+            bool digits = false;
+            std::size_t q = eq + 1;
+            while (q < inside.size() && std::isspace(static_cast<unsigned char>(inside[q])) != 0) ++q;
+            while (q < inside.size() && std::isdigit(static_cast<unsigned char>(inside[q])) != 0) {
+                value = value * 10 + static_cast<unsigned>(inside[q] - '0');
+                digits = true;
+                ++q;
+            }
+            if (!digits) {
+                pos = close + 1;
+                continue;
+            }
+            location = value;
+            haveLocation = true;
+            changed = true;
+            std::size_t eraseEnd = close + 1;
+            while (eraseEnd < line.size() && std::isspace(static_cast<unsigned char>(line[eraseEnd])) != 0) ++eraseEnd;
+            line.erase(pos, eraseEnd - pos);
+        }
+        if (changed && haveLocation) {
+            // Find the input/output keyword and the declared name in what remains of the line.
+            const std::string code = line.substr(0, line.find("//"));
+            std::vector<std::string> words;
+            for (std::size_t p = 0; p < code.size();) {
+                if (!isCompatIdentStart(code[p])) {
+                    ++p;
+                    continue;
+                }
+                std::size_t q = p + 1;
+                while (q < code.size() && isCompatIdentChar(code[q])) ++q;
+                words.push_back(code.substr(p, q - p));
+                p = q;
+            }
+            int keyword = -1;
+            for (std::size_t k = 0; k < words.size(); ++k) {
+                if (words[k] == "in" || words[k] == "out") {
+                    keyword = static_cast<int>(k);
+                    break;
+                }
+            }
+            if (keyword >= 0 && words.size() >= static_cast<std::size_t>(keyword) + 3) {
+                // After in/out: optional precision qualifier, type, name. The name is the last word
+                // before an array suffix or the semicolon; the usual declarations declare one.
+                const std::size_t semi = code.find(';');
+                const std::size_t bracket = code.find('[');
+                const std::size_t stop = std::min(semi == std::string::npos ? code.size() : semi,
+                                                  bracket == std::string::npos ? code.size() : bracket);
+                std::string name;
+                for (std::size_t p = 0; p < stop;) {
+                    if (!isCompatIdentStart(code[p])) {
+                        ++p;
+                        continue;
+                    }
+                    std::size_t q = p + 1;
+                    while (q < stop && isCompatIdentChar(code[q])) ++q;
+                    name = code.substr(p, q - p);
+                    p = q;
+                }
+                // `name` is now the last identifier before ';'/'[': the declared variable.
+                if (!name.empty()) {
+                    const bool isIn = words[static_cast<std::size_t>(keyword)] == "in";
+                    const bool isOut = words[static_cast<std::size_t>(keyword)] == "out";
+                    if (vertex && isIn) bindings.attributes.emplace_back(location, name);
+                    else if (!vertex && isOut) bindings.fragmentOutputs.emplace_back(location, name);
+                }
+            }
+        }
+        out += line;
+        if (end != std::string::npos) out.push_back('\n');
+        if (end == std::string::npos) break;
+        start = end + 1;
+    }
+    source = std::move(out);
+}
+
+}  // namespace
+
+std::string irisProgramSource(const IrisProgram& program, bool vertex, bool sprite, bool compatibility, IrisShaderBindings* bindings) {
     std::string body = vertex ? program.vertexSource : program.fragmentSource;
     if (vertex) {
         for (const char* name : {"mc_Entity", "mc_midTexCoord", "at_tangent", "vaPosition", "vaUV0", "vaColor", "vaUV2", "falconBlockId",
@@ -840,13 +1056,25 @@ std::string irisProgramSource(const IrisProgram& program, bool vertex, bool spri
             body = stripAttributeDeclaration(body, name);
         }
     }
+    int legacyOutput = -1;
+    if (compatibility) {
+        body = stripExtensionDirectives(body);
+        if (!vertex) legacyOutput = rewriteLegacyFragmentOutputs(body);
+    }
     const std::set<std::string> declared = declaredNames(body);
     // A uniform one stage declares is left to both: two stages of one program must agree on a name's
     // type, so a declaration Falcon supplies to the other stage would fight the pack's (BSL declares
     // `sampler2DShadow shadowtex0`, and a `sampler2D` of the name will not link with it).
     const std::set<std::string> otherStage = declaredNames(vertex ? program.fragmentSource : program.vertexSource);
 
-    std::string source = kIntroduce;
+    std::string source;
+    if (compatibility) {
+        source = kIntroduce;
+        const std::size_t version = source.find("#version 330 core");
+        if (version != std::string::npos) source.replace(version, 17, "#version 140");
+    } else {
+        source = kIntroduce;
+    }
     for (const Declaration& declaration : kUniforms) {
         if (declared.contains(declaration.name) || otherStage.contains(declaration.name)) continue;
         source += std::string(declaration.text) + "\n";
@@ -854,22 +1082,42 @@ std::string irisProgramSource(const IrisProgram& program, bool vertex, bool spri
     if (vertex) {
         source += sprite ? kSpriteVertexDeclarations : kVertexDeclarations;
     } else {
-        source += kFragmentDeclarations;
+        source += compatibility ? kFragmentDeclarationsCompat : kFragmentDeclarations;
     }
     source += body;
+
+    if (compatibility) {
+        IrisShaderBindings collected;
+        stripLayoutLocations(source, vertex, collected);
+        if (!vertex && legacyOutput >= 0) {
+            for (int i = 0; i <= legacyOutput; ++i) {
+                const std::string name = "irisFragData" + std::to_string(i);
+                bool exists = false;
+                for (const auto& entry : collected.fragmentOutputs) {
+                    if (entry.second == name) {
+                        exists = true;
+                        break;
+                    }
+                }
+                if (!exists) collected.fragmentOutputs.emplace_back(static_cast<unsigned>(i), name);
+            }
+        }
+        if (bindings != nullptr) *bindings = std::move(collected);
+    }
     return source;
 }
 
-std::string irisFullscreenVertexSource(const std::string& fragmentSource) {
+std::string irisFullscreenVertexSource(const std::string& fragmentSource, bool compatibility) {
     const auto qualifierOf = [&fragmentSource](const std::string& declaration) {
         if (fragmentSource.find("noperspective in " + declaration) != std::string::npos) return std::string("noperspective ");
         if (fragmentSource.find("flat in " + declaration) != std::string::npos) return std::string("flat ");
         return std::string();
     };
-    std::string source =
-        "#version 330 core\n"
+    std::string source = compatibility ? "#version 140\n" : "#version 330 core\n";
+    const std::string tail =
         "uniform mat4 gbufferModelView;\n"
         "uniform vec3 sunPosition;\n";
+    source += tail;
     const auto output = [&](const char* declaration) {
         source += qualifierOf(declaration) + "out " + declaration + ";\n";
     };

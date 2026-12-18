@@ -46,8 +46,28 @@ jobs:
       - name: Build the launcher (with both clients inside it - licensed and offline)
         run: cmake --build --preset launcher -j 4 -- -k 0
 
+      - name: Shader pack compilation on OpenGL 3.1 (GLSL 140)
+        env:
+          LIBGL_ALWAYS_SOFTWARE: '1'
+          MESA_GL_VERSION_OVERRIDE: '3.1'
+          MESA_GLSL_VERSION_OVERRIDE: '140'
+        run: |
+          cmake --build build --target falcon_iris_check -j 4
+          xvfb-run -a build/tests/falcon_iris_check tests/data/shaderpacks gl31
+
       - name: Test
         run: xvfb-run -a cmake --build --preset check -j 4
+
+      - name: Real shader pack compilation probe on OpenGL 3.1
+        continue-on-error: true
+        env:
+          LIBGL_ALWAYS_SOFTWARE: '1'
+          MESA_GL_VERSION_OVERRIDE: '3.1'
+          MESA_GLSL_VERSION_OVERRIDE: '140'
+        run: |
+          mkdir -p "$RUNNER_TEMP/shaderpacks"
+          curl -L --fail --retry 2 --max-time 90 -o "$RUNNER_TEMP/shaderpacks/ComplementaryReimagined_r5.10.1.zip" "https://cdn.modrinth.com/data/HVnmMxH1/versions/fokAwHpM/ComplementaryReimagined_r5.10.1.zip"
+          xvfb-run -a build/tests/falcon_iris_check "$RUNNER_TEMP/shaderpacks" ComplementaryReimagined_r5.10.1.zip | tee iris31-complementary.log || true
 
       - name: What the programs link against
         run: |

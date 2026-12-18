@@ -1,5 +1,6 @@
 #include "falcon/gfx/iris_pipeline.hpp"
 
+#include "falcon/gfx/shader.hpp"
 #include "falcon/render/block_models.hpp"
 #include "falcon/version.hpp"
 #include "falcon/util/log.hpp"
@@ -306,6 +307,7 @@ void IrisPipeline::clear() {
     colortexScale_ = {};
     colortexPixels_ = {};
     shadowSize_ = kShadowSize;
+    fboFormatLogged_ = false;
 }
 
 void IrisPipeline::setFrame(const IrisFrame& frame) {
@@ -336,14 +338,22 @@ gl::GLint IrisPipeline::uniform(const Pass& pass, const std::string& name) const
 bool IrisPipeline::buildPass(const IrisProgram& program, Pass& pass, std::string& error, bool fullscreen, bool sprite) {
     pass.name = program.name;
     pass.targets = program.drawBuffers.empty() ? std::vector<int>{0} : program.drawBuffers;
+    if (pass.targets.size() > 8) pass.targets.resize(8);  // OpenGL 3.1 guarantees at most 8 draw buffers
     pass.geometry = !fullscreen;
     pass.blend = program.blend;
     pass.alphaTest = program.alphaTest;
     pass.alphaTestOff = program.alphaTestOff;
     pass.srgb = program.srgb;
 
-    const std::string fragment = irisProgramSource(program, false);
-    const std::string vertex = fullscreen ? irisFullscreenVertexSource(fragment) : irisProgramSource(program, true, sprite);
+    // On OpenGL 3.1/GLSL 1.40 (Intel HD 3000) the programs are emitted as GLSL 140 with separate
+    // fragment outputs and no layout qualifiers: their attribute and output locations are bound
+    // before linking instead.
+    const bool compatibility = !gl::contextAtLeast(3, 3);
+    IrisShaderBindings vertexBindings;
+    IrisShaderBindings fragmentBindings;
+    const std::string fragment = irisProgramSource(program, false, false, compatibility, &fragmentBindings);
+    const std::string vertex = fullscreen ? irisFullscreenVertexSource(fragment, compatibility)
+                                          : irisProgramSource(program, true, sprite, compatibility, &vertexBindings);
     if (vertex.find("void main") == std::string::npos) {
         error = program.name + ": the pack has no vertex shader for it";
         return false;
@@ -379,6 +389,10 @@ bool IrisPipeline::buildPass(const IrisProgram& program, Pass& pass, std::string
     pass.program = gl::CreateProgram();
     gl::AttachShader(pass.program, vertexShader);
     gl::AttachShader(pass.program, fragmentShader);
+    if (compatibility) {
+        for (const auto& [location, name] : vertexBindings.attributes) gl::BindAttribLocation(pass.program, location, name.c_str());
+        for (const auto& [location, name] : fragmentBindings.fragmentOutputs) gl::BindFragDataLocation(pass.program, location, name.c_str());
+    }
     gl::LinkProgram(pass.program);
     gl::DeleteShader(vertexShader);
     gl::DeleteShader(fragmentShader);
@@ -655,6 +669,11 @@ void IrisPipeline::setProperties(const IrisProperties& properties) {
         }
         break;
     }
+    // The HD 3000 has little memory and fill rate: a pack's default 2048x2048 shadow map (with its
+    // colour buffer) is four times the work of 1024x1024. The pack's uniforms are given the scaled
+    // size through textureSize/uniforms; the geometry still matches because shadowProjection is
+    // unchanged (only texel density changes).
+    if (!gl::contextAtLeast(3, 3)) shadowSize_ = std::min(shadowSize_, 1024);
 }
 
 bool IrisPipeline::packSwitch(const char* name) const {
@@ -773,7 +792,32 @@ void IrisPipeline::ensureTargets(int width, int height) {
     gl::GenFramebuffers(1, &sceneFbo_);
     gl::BindFramebuffer(gl::FRAMEBUFFER, sceneFbo_);
     gl::FramebufferTexture2D(gl::FRAMEBUFFER, kDEPTH_STENCIL_ATTACHMENT, gl::TEXTURE_2D, sceneDepth_, 0);
+    if (targetsFbo_ == 0) gl::GenFramebuffers(1, &targetsFbo_);
 
+    // OpenGL 3.1 / Intel HD 3000 cannot render to every format a pack may name (RGBA32F, some
+    // snorm integer formats...): test each colortex as a framebuffer attachment and fall back to
+    // RGBA8 for that buffer rather than dropping every draw into an incomplete framebuffer.
+    gl::ActiveTexture(kTEXTURE0);
+    const auto createColorTexture = [](Target& target) {
+        gl::GLuint tex = 0;
+        gl::GenTextures(1, &tex);
+        gl::BindTexture(gl::TEXTURE_2D, tex);
+        gl::TexImage2D(gl::TEXTURE_2D, 0, static_cast<gl::GLint>(target.internal), target.width, target.height, 0, target.format, target.type, nullptr);
+        gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_MIN_FILTER, static_cast<gl::GLint>(kLINEAR));
+        gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_MAG_FILTER, static_cast<gl::GLint>(kLINEAR));
+        gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_WRAP_S, static_cast<gl::GLint>(kCLAMP));
+        gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_WRAP_T, static_cast<gl::GLint>(kCLAMP));
+        return tex;
+    };
+    const auto colorRenderable = [this](gl::GLuint tex) {
+        gl::BindFramebuffer(gl::FRAMEBUFFER, targetsFbo_);
+        const gl::GLenum one[1] = {kCOLOR_ATTACHMENT0};
+        gl::DrawBuffers(1, one);
+        gl::FramebufferTexture2D(gl::FRAMEBUFFER, kCOLOR_ATTACHMENT0, gl::TEXTURE_2D, tex, 0);
+        const bool ok = gl::CheckFramebufferStatus(gl::FRAMEBUFFER) == gl::FRAMEBUFFER_COMPLETE;
+        gl::FramebufferTexture2D(gl::FRAMEBUFFER, kCOLOR_ATTACHMENT0, gl::TEXTURE_2D, 0, 0);
+        return ok;
+    };
     for (int i = 0; i < 16; ++i) {
         Target& target = colortex_[static_cast<std::size_t>(i)];
         if (target.texture != 0) gl::DeleteTextures(1, &target.texture);
@@ -788,20 +832,28 @@ void IrisPipeline::ensureTargets(int width, int height) {
         // Only the live buffer is made here: the second one is the full-screen passes' ping-pong
         // target, and most packs never write most of the sixteen (a float buffer of the screen's
         // size is tens of megabytes, and the screen used to carry two of every one of them).
-        gl::GLuint tex = 0;
-        gl::GenTextures(1, &tex);
-        gl::BindTexture(gl::TEXTURE_2D, tex);
-        gl::TexImage2D(gl::TEXTURE_2D, 0, static_cast<gl::GLint>(target.internal), target.width, target.height, 0, target.format, target.type, nullptr);
-        gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_MIN_FILTER, static_cast<gl::GLint>(kLINEAR));
-        gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_MAG_FILTER, static_cast<gl::GLint>(kLINEAR));
-        gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_WRAP_S, static_cast<gl::GLint>(kCLAMP));
-        gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_WRAP_T, static_cast<gl::GLint>(kCLAMP));
+        gl::GLuint tex = createColorTexture(target);
+        if (!colorRenderable(tex)) {
+            if (target.internal != gl::RGBA8 || target.format != gl::RGBA || target.type != gl::UNSIGNED_BYTE) {
+                if (!fboFormatLogged_) {
+                    fboFormatLogged_ = true;
+                    log::warn("shaders", "'%s': colortex%d format 0x%04X is not renderable on this OpenGL driver; using RGBA8",
+                              packName_.c_str(), i, static_cast<unsigned>(target.internal));
+                }
+                gl::DeleteTextures(1, &tex);
+                target.internal = gl::RGBA8;
+                target.format = gl::RGBA;
+                target.type = gl::UNSIGNED_BYTE;
+                target.srgb = false;
+                tex = createColorTexture(target);
+            }
+        }
         target.texture = tex;
-        if (i == 0) gl::FramebufferTexture2D(gl::FRAMEBUFFER, kCOLOR_ATTACHMENT0, gl::TEXTURE_2D, target.texture, 0);
     }
+    gl::BindFramebuffer(gl::FRAMEBUFFER, sceneFbo_);
+    gl::FramebufferTexture2D(gl::FRAMEBUFFER, kCOLOR_ATTACHMENT0, gl::TEXTURE_2D, colortex_[0].texture, 0);
 
     // The shadow maps a pack samples, cleared to "nothing is shadowed" until the shadow pass exists.
-    if (targetsFbo_ == 0) gl::GenFramebuffers(1, &targetsFbo_);
     gl::BindFramebuffer(gl::FRAMEBUFFER, targetsFbo_);
     {
         const gl::GLenum one[1] = {kCOLOR_ATTACHMENT0};
@@ -1396,27 +1448,49 @@ void IrisPipeline::presentColortex0(int width, int height) {
     gl::ClearColor(0.0f, 0.0f, 0.0f, 1.0f);
     gl::Clear(gl::COLOR_BUFFER_BIT);
     if (copyPass_.program == 0) {
-        const auto compile = [](gl::GLenum type, const char* source) {
+        const auto compile = [](gl::GLenum type, const std::string& source) {
             const gl::GLuint shader = gl::CreateShader(type);
-            gl::ShaderSource(shader, 1, &source, nullptr);
+            const char* text = source.c_str();
+            gl::ShaderSource(shader, 1, &text, nullptr);
             gl::CompileShader(shader);
+            gl::GLint ok = 0;
+            gl::GetShaderiv(shader, gl::COMPILE_STATUS, &ok);
+            if (ok == 0) {
+                gl::DeleteShader(shader);
+                return gl::GLuint{0};
+            }
             return shader;
         };
-        const gl::GLuint vertex = compile(gl::VERTEX_SHADER,
-                                          "#version 330 core\n"
-                                          "out vec2 uv;\n"
-                                          "void main() { vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));\n"
-                                          "  gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0); uv = p; }\n");
-        const gl::GLuint fragment = compile(gl::FRAGMENT_SHADER,
-                                            "#version 330 core\nin vec2 uv;\nuniform sampler2D uColor;\nout vec4 color;\n"
-                                            "void main() { color = texture(uColor, uv); }\n");
-        copyPass_.program = gl::CreateProgram();
-        gl::AttachShader(copyPass_.program, vertex);
-        gl::AttachShader(copyPass_.program, fragment);
-        gl::LinkProgram(copyPass_.program);
-        gl::DeleteShader(vertex);
-        gl::DeleteShader(fragment);
-        copyPass_.color = gl::GetUniformLocation(copyPass_.program, "uColor");
+        ShaderBindings vertexBindings;
+        ShaderBindings fragmentBindings;
+        const std::string vertexSource = prepareShaderSource(gl::VERTEX_SHADER,
+                                                            "#version 330 core\n"
+                                                            "out vec2 uv;\n"
+                                                            "void main() { vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));\n"
+                                                            "  gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0); uv = p; }\n",
+                                                            vertexBindings);
+        const std::string fragmentSource = prepareShaderSource(gl::FRAGMENT_SHADER,
+                                                              "#version 330 core\nin vec2 uv;\nuniform sampler2D uColor;\nout vec4 color;\n"
+                                                              "void main() { color = texture(uColor, uv); }\n",
+                                                              fragmentBindings);
+        const gl::GLuint vertex = compile(gl::VERTEX_SHADER, vertexSource);
+        const gl::GLuint fragment = compile(gl::FRAGMENT_SHADER, fragmentSource);
+        if (vertex != 0 && fragment != 0) {
+            copyPass_.program = gl::CreateProgram();
+            gl::AttachShader(copyPass_.program, vertex);
+            gl::AttachShader(copyPass_.program, fragment);
+            bindShaderLocations(copyPass_.program, vertexBindings, fragmentBindings);
+            gl::LinkProgram(copyPass_.program);
+            gl::GLint linked = 0;
+            gl::GetProgramiv(copyPass_.program, gl::LINK_STATUS, &linked);
+            if (linked == 0) {
+                gl::DeleteProgram(copyPass_.program);
+                copyPass_.program = 0;
+            }
+        }
+        if (vertex != 0) gl::DeleteShader(vertex);
+        if (fragment != 0) gl::DeleteShader(fragment);
+        if (copyPass_.program != 0) copyPass_.color = gl::GetUniformLocation(copyPass_.program, "uColor");
     }
     if (copyPass_.program == 0) return;
     gl::UseProgram(copyPass_.program);

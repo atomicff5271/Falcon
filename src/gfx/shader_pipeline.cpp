@@ -221,8 +221,8 @@ void ShaderPipeline::setShader(const std::optional<std::string>& fragmentSource,
     error_.clear();
     packName_.clear();
     isIris_ = false;
-    if (!gl::contextAtLeast(3, 3)) {
-        error_ = "shader packs need OpenGL 3.3";
+    if (!gl::contextAtLeast(3, 1)) {
+        error_ = "shader packs need OpenGL 3.1";
         return;
     }
     if (!fragmentSource || fragmentSource->empty()) return;
@@ -254,9 +254,9 @@ bool ShaderPipeline::setIrisPrograms(const std::vector<IrisProgram>& programs, c
     error_.clear();
     packName_.clear();
     isIris_ = true;
-    if (!gl::contextAtLeast(3, 3)) {
+    if (!gl::contextAtLeast(3, 1)) {
         isIris_ = false;
-        error_ = "shader packs need OpenGL 3.3";
+        error_ = "shader packs need OpenGL 3.1";
         error = error_;
         return false;
     }

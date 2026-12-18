@@ -365,3 +365,57 @@ void test_iris_block_ids() {
     }
     std::filesystem::remove_all(folder, ec);
 }
+
+// OpenGL 3.1 / GLSL 1.40 compatibility of the Iris source generator: GLSL 140 version, no
+// layout(location) qualifiers, gl_FragData rewritten to separate outputs with bindings, extension
+// directives stripped.
+void test_iris_gl31_source() {
+    falcon::IrisProgram program;
+    program.name = "gbuffers_test";
+    program.vertexSource = "varying vec2 uv;\nvoid main() { uv = gl_MultiTexCoord0.xy; gl_Position = ftransform(); }\n";
+    program.fragmentSource =
+        "#extension GL_ARB_shader_texture_lod : enable\n"
+        "varying vec2 uv;\n"
+        "uniform sampler2D colortex0;\n"
+        "/* DRAWBUFFERS:03 */\n"
+        "void main() { gl_FragData[0] = texture2D(colortex0, uv); gl_FragData[1] = vec4(1.0); }\n";
+    falcon::IrisShaderBindings vertexBindings;
+    falcon::IrisShaderBindings fragmentBindings;
+    const std::string vertex = falcon::irisProgramSource(program, true, false, true, &vertexBindings);
+    const std::string fragment = falcon::irisProgramSource(program, false, false, true, &fragmentBindings);
+    CHECK(vertex.rfind("#version 140", 0) == 0);
+    CHECK(fragment.rfind("#version 140", 0) == 0);
+    CHECK(vertex.find("layout(location") == std::string::npos);
+    CHECK(fragment.find("layout(location") == std::string::npos);
+    CHECK(fragment.find("#extension") == std::string::npos);
+    CHECK(fragment.find("gl_FragData") == std::string::npos);
+    CHECK(fragment.find("irisFragData0") != std::string::npos && fragment.find("irisFragData1") != std::string::npos);
+    bool hasAttr0 = false, hasAttr7 = false;
+    for (const auto& [location, name] : vertexBindings.attributes) {
+        if (location == 0 && name == "vaPosition") hasAttr0 = true;
+        if (location == 7 && name == "falconBlockId") hasAttr7 = true;
+    }
+    CHECK(hasAttr0 && hasAttr7);
+    bool out0 = false, out1 = false;
+    for (const auto& [location, name] : fragmentBindings.fragmentOutputs) {
+        if (location == 0 && name == "irisFragData0") out0 = true;
+        if (location == 1 && name == "irisFragData1") out1 = true;
+    }
+    CHECK(out0 && out1);
+
+    // A pack's own layout(location = N) output is removed and bound as well.
+    program.fragmentSource = "layout(location = 0) out vec4 custom;\nvoid main() { custom = vec4(1.0); }\n";
+    falcon::IrisShaderBindings customBindings;
+    const std::string custom = falcon::irisProgramSource(program, false, false, true, &customBindings);
+    CHECK(custom.find("layout(location") == std::string::npos);
+    bool foundCustom = false;
+    for (const auto& [location, name] : customBindings.fragmentOutputs) {
+        if (location == 0 && name == "custom") foundCustom = true;
+    }
+    CHECK(foundCustom);
+
+    // The 3.3 path is unchanged.
+    const std::string modern = falcon::irisProgramSource(program, false);
+    CHECK(modern.rfind("#version 330 core", 0) == 0);
+    CHECK(modern.find("layout(location") != std::string::npos);
+}

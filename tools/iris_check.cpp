@@ -67,10 +67,13 @@ falcon::gl::GLuint compileShader(falcon::gl::GLenum type, const std::string& sou
     return shader;
 }
 
-bool linkProgram(falcon::gl::GLuint vertex, falcon::gl::GLuint fragment, std::string& errors) {
+bool linkProgram(falcon::gl::GLuint vertex, falcon::gl::GLuint fragment, const falcon::IrisShaderBindings& vertexBindings,
+                 const falcon::IrisShaderBindings& fragmentBindings, std::string& errors) {
     const falcon::gl::GLuint program = falcon::gl::CreateProgram();
     falcon::gl::AttachShader(program, vertex);
     falcon::gl::AttachShader(program, fragment);
+    for (const auto& [location, name] : vertexBindings.attributes) falcon::gl::BindAttribLocation(program, location, name.c_str());
+    for (const auto& [location, name] : fragmentBindings.fragmentOutputs) falcon::gl::BindFragDataLocation(program, location, name.c_str());
     falcon::gl::LinkProgram(program);
     falcon::gl::GLint ok = 0;
     falcon::gl::GetProgramiv(program, falcon::gl::LINK_STATUS, &ok);
@@ -81,12 +84,12 @@ bool linkProgram(falcon::gl::GLuint vertex, falcon::gl::GLuint fragment, std::st
 
 // With FALCON_DUMP_GLSL=<folder>, a source that failed to compile is written there, so the line a
 // driver names can be read.
-void dump(const falcon::IrisProgram& program, bool vertex) {
+void dump(const falcon::IrisProgram& program, bool vertex, bool compatibility) {
     const char* folder = std::getenv("FALCON_DUMP_GLSL");
     if (folder == nullptr) return;
     const std::string path = std::string(folder) + "/falcon_" + program.name + (vertex ? "_vert.glsl" : "_frag.glsl");
     std::ofstream out(path, std::ios::binary);
-    out << falcon::irisProgramSource(program, vertex);
+    out << falcon::irisProgramSource(program, vertex, program.sprite, compatibility);
 }
 
 }  // namespace
@@ -98,6 +101,8 @@ int main(int argc, char** argv) {
     }
     falcon::Window window(64, 64, "Falcon shader check", true);
     falcon::gl::load();
+    const bool compatibility = !falcon::gl::contextAtLeast(3, 3);
+    if (compatibility) std::printf("OpenGL %d.%d: GLSL 1.40 compatibility mode\n", falcon::gl::contextMajor, falcon::gl::contextMinor);
 
     falcon::ShaderPacks packs(argv[1]);
     const falcon::ShaderPackInfo* pack = packs.find(argv[2]);
@@ -153,38 +158,44 @@ int main(int argc, char** argv) {
 
         std::string vertexErrors;
         falcon::gl::GLuint vertex = 0;
+        falcon::IrisShaderBindings vertexBindings;
+        std::string vertexSource;
         if (!program.vertexSource.empty()) {
             ++stages;
-            vertex = compileShader(falcon::gl::VERTEX_SHADER, falcon::irisProgramSource(program, true, program.sprite), vertexErrors);
+            vertexSource = falcon::irisProgramSource(program, true, program.sprite, compatibility, &vertexBindings);
+            vertex = compileShader(falcon::gl::VERTEX_SHADER, vertexSource, vertexErrors);
             std::printf("  vertex    %s\n", vertex != 0 ? "ok" : "FAILED");
             if (vertex == 0) {
                 std::printf("%s\n", firstLines(vertexErrors).c_str());
                 failed.push_back(program.name + " (vertex):\n" + firstLines(vertexErrors));
-                dump(program, true);
+                dump(program, true, compatibility);
             }
         }
 
         std::string fragmentErrors;
         falcon::gl::GLuint fragment = 0;
+        falcon::IrisShaderBindings fragmentBindings;
+        std::string fragmentSource;
         if (!program.fragmentSource.empty()) {
             ++stages;
-            fragment = compileShader(falcon::gl::FRAGMENT_SHADER, falcon::irisProgramSource(program, false), fragmentErrors);
+            fragmentSource = falcon::irisProgramSource(program, false, false, compatibility, &fragmentBindings);
+            fragment = compileShader(falcon::gl::FRAGMENT_SHADER, fragmentSource, fragmentErrors);
             std::printf("  fragment  %s\n", fragment != 0 ? "ok" : "FAILED");
             if (fragment == 0) {
                 std::printf("%s\n", firstLines(fragmentErrors).c_str());
                 failed.push_back(program.name + " (fragment):\n" + firstLines(fragmentErrors));
-                dump(program, false);
+                dump(program, false, compatibility);
             }
         }
 
         if (fragment != 0) {
             falcon::gl::GLuint fullscreen = 0;
             if (vertex == 0 && program.vertexSource.empty()) {
-                fullscreen = compileShader(falcon::gl::VERTEX_SHADER, falcon::irisFullscreenVertexSource(falcon::irisProgramSource(program, false)), vertexErrors);
+                fullscreen = compileShader(falcon::gl::VERTEX_SHADER, falcon::irisFullscreenVertexSource(fragmentSource, compatibility), vertexErrors);
             }
             std::string linkErrors;
             ++links;
-            const bool linked = linkProgram(vertex != 0 ? vertex : fullscreen, fragment, linkErrors);
+            const bool linked = linkProgram(vertex != 0 ? vertex : fullscreen, fragment, vertexBindings, fragmentBindings, linkErrors);
             std::printf("  link      %s\n", linked ? "ok" : "FAILED");
             if (!linked) {
                 std::printf("%s\n", firstLines(linkErrors).c_str());

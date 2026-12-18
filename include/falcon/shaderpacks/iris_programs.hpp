@@ -4,6 +4,7 @@
 
 #include <map>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace falcon {
@@ -94,16 +95,28 @@ struct IrisProperties {
 // Custom textures declared in shaders/shaders.properties (texture.<sampler> or texture.<stage>.<sampler>).
 [[nodiscard]] std::vector<IrisTexture> readIrisTextures(const ShaderPacks& packs, const ShaderPackInfo& pack);
 
+// Attributes and fragment outputs taken from layout(location = N) qualifiers when a pack program is
+// translated for OpenGL 3.1 / GLSL 1.40 (there are no layout qualifiers there: they are applied
+// with glBindAttribLocation / glBindFragDataLocation before linking).
+struct IrisShaderBindings {
+    std::vector<std::pair<unsigned, std::string>> attributes;
+    std::vector<std::pair<unsigned, std::string>> fragmentOutputs;
+};
+
 // The source to hand to the compiler for one stage of a program: Iris's declarations of the
 // attributes, uniforms and samplers a pack uses without declaring them, the shims for the
 // fixed-function names old packs write (gl_Vertex, ftransform, texture2D, ...), then the pack.
 // `sprite` selects the standard Iris vertex stream (at_pos/at_uv/at_color/at_normal/at_light)
 // instead of the game's packed chunk stream: the clouds, weather and every non-chunk gbuffer.
-[[nodiscard]] std::string irisProgramSource(const IrisProgram& program, bool vertex, bool sprite = false);
+// `compatibility` emits `#version 140`, removes layout(location) qualifiers (filling `bindings`),
+// turns gl_FragData[]/gl_FragColor into separate fragment outputs and strips extension directives
+// for OpenGL 3.1 drivers such as the Intel HD 3000.
+[[nodiscard]] std::string irisProgramSource(const IrisProgram& program, bool vertex, bool sprite = false, bool compatibility = false,
+                                             IrisShaderBindings* bindings = nullptr);
 
 // The vertex shader Iris gives a full-screen program: the quad covering the screen, with the
 // texture coordinates and flat values (`upVec`, `sunVec`, ...) the pack's fragment shader reads.
 // Built per program: the interpolation qualifiers must match the fragment's own declarations.
-[[nodiscard]] std::string irisFullscreenVertexSource(const std::string& fragmentSource);
+[[nodiscard]] std::string irisFullscreenVertexSource(const std::string& fragmentSource, bool compatibility = false);
 
 }  // namespace falcon
