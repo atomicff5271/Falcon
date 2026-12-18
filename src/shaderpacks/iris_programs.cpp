@@ -344,11 +344,11 @@ const char* const kIntroduce = R"GLSL(#version 330 core
 // pack's own replaced by wrappers of another name, not by `texture` itself: a pack like BSL
 // declares `uniform sampler2D texture;`, and that variable would hide the function of the name.
 vec4 irisTexture2D(sampler2D s, vec2 c) { return texture(s, c); }
-vec4 irisTexture2D(sampler2D s, vec2 c, float bias) { return texture(s, c, bias); }
+vec4 irisTexture2D(sampler2D s, vec2 c, float bias) { return textureLod(s, c, 0.0 + 0.0 * bias); }
 vec4 irisTexture3D(sampler3D s, vec3 c) { return texture(s, c); }
-vec4 irisTexture3D(sampler3D s, vec3 c, float bias) { return texture(s, c, bias); }
+vec4 irisTexture3D(sampler3D s, vec3 c, float bias) { return textureLod(s, c, 0.0 + 0.0 * bias); }
 vec4 irisTextureCube(samplerCube s, vec3 c) { return texture(s, c); }
-vec4 irisTextureCube(samplerCube s, vec3 c, float bias) { return texture(s, c, bias); }
+vec4 irisTextureCube(samplerCube s, vec3 c, float bias) { return textureLod(s, c, 0.0 + 0.0 * bias); }
 vec4 irisTexture2DProj(sampler2D s, vec3 c) { return textureProj(s, c); }
 vec4 irisTexture2DProj(sampler2D s, vec4 c) { return textureProj(s, c); }
 vec4 irisTexture2DLod(sampler2D s, vec2 c, float lod) { return textureLod(s, c, lod); }
