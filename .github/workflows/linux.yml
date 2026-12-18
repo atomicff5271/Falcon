@@ -173,6 +173,19 @@ jobs:
             echo "=== $log ==="
             grep -E "shaders:|\[iris\]|OpenGL error|error|failed|saved" "$log" | tail -80 || true
           done
+          if grep -q "\[iris\] OpenGL error" gl31-shader.log gl31-shader-nochain.log gl33-shader.log gl31-makeup.log gl31-mellow.log; then
+            echo "OpenGL errors in a shader pack run"
+            grep "\[iris\] OpenGL error" gl31-shader.log gl31-shader-nochain.log gl33-shader.log gl31-makeup.log gl31-mellow.log
+            exit 1
+          fi
+          for entry in "gl31-shader.log:ComplementaryReimagined_r5.10.1" "gl31-makeup.log:MakeUp-UltraFast-9.6b" "gl31-mellow.log:Mellow-v3.5.1"; do
+            log="${entry%%:*}"; pack="${entry#*:}"
+            grep -q "shaders: '$pack' loaded (" "$log" || { echo "$pack did not load"; exit 1; }
+          done
+          for img in shots/world-gl31-shader.png shots/world-gl31-makeup.png shots/world-gl31-mellow.png; do
+            bytes=$(stat -c%s "$img")
+            if [ "$bytes" -lt 150000 ]; then echo "$img looks blank ($bytes bytes)"; exit 1; fi
+          done
           ls -l shots/world-gl31-shader.png shots/world-gl31-shader-nochain.png shots/world-gl33-shader.png shots/world-gl31-makeup.png shots/world-gl31-mellow.png || true
 
       - uses: actions/upload-artifact@v4

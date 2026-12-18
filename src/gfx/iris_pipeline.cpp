@@ -517,6 +517,12 @@ bool IrisPipeline::load(const std::vector<IrisProgram>& programs, const std::str
             target.type = format->type;
         }
     }
+    bool terrainDeclared = false;
+    bool terrainBuilt = false;
+    std::string terrainError;
+    bool finalDeclared = false;
+    bool finalBuilt = false;
+    std::string finalError;
     std::vector<std::string> byTheGame;  // (the gbuffers drawn by the game's own shaders, listed once)
     for (const IrisProgram& program : programs) {
         if (!program.enabled) continue;
@@ -532,6 +538,7 @@ bool IrisPipeline::load(const std::vector<IrisProgram>& programs, const std::str
                                   name == "gbuffers_clouds" || name == "gbuffers_skybasic" ||
                                   name == "gbuffers_skytextured" || name == "shadow" || name == "shadow_solid" ||
                                   name == "shadow_cutout" || name == "shadow_water";
+        if (name.rfind("gbuffers_terrain", 0) == 0) terrainDeclared = true;
         if (coreGeometry) {
             Pass pass;
             std::string why;
@@ -540,9 +547,10 @@ bool IrisPipeline::load(const std::vector<IrisProgram>& programs, const std::str
             const bool sprite = name == "gbuffers_clouds" || name == "gbuffers_skytextured";
             if (!buildPass(program, pass, why, false, sprite)) {
                 log::warn("shaders", "'%s' pass %s did not compile: %s", packName_.c_str(), name.c_str(), why.c_str());
-                if (name == "gbuffers_terrain") error = why;
+                if (name.rfind("gbuffers_terrain", 0) == 0) terrainError = why;
                 continue;
             }
+            if (name.rfind("gbuffers_terrain", 0) == 0) terrainBuilt = true;
             const auto keep = [](Pass& slot, Pass& built) {
                 if (slot.program != 0) {  // (an old pack splits a gbuffer in two: this renderer draws one)
                     if (built.program != 0) gl::DeleteProgram(built.program);
@@ -597,19 +605,33 @@ bool IrisPipeline::load(const std::vector<IrisProgram>& programs, const std::str
         }
         if (name.rfind("dh_", 0) == 0 || name.rfind("voxy", 0) == 0) continue;
 
+        if (name == "final") finalDeclared = true;
         Pass pass;
         std::string why;
         if (!buildPass(program, pass, why, true)) {
             ++skipped;
             if (firstError.empty()) firstError = why;
+            if (name == "final") finalError = why;
             log::warn("shaders", "'%s' pass %s did not compile: %s", packName_.c_str(), name.c_str(), why.c_str());
             continue;
         }
+        if (name == "final") finalBuilt = true;
         passes_.push_back(std::move(pass));
     }
 
     bool anyObject = false;
     for (const Pass& pass : objects_) anyObject = anyObject || pass.program != 0;
+    if ((terrainDeclared && !terrainBuilt) || (finalDeclared && !finalBuilt)) {
+        // A pack whose terrain or final pass cannot be compiled would draw a broken (usually
+        // black) world: refuse it and let the caller fall back to the game's own renderer, rather
+        // than loading half a pipeline.
+        const std::string& why = terrainDeclared && !terrainBuilt ? terrainError : finalError;
+        error = firstError.empty() ? why : firstError;
+        if (error.empty()) error = "the pack's core programs did not compile";
+        error_ = error;
+        log::warn("shaders", "'%s': %s", packName_.c_str(), error_.c_str());
+        return false;
+    }
     if (passes_.empty() && terrain_.program == 0 && skybasic_.program == 0 && skytextured_.program == 0 &&
         clouds_.program == 0 && !anyObject) {
         error = firstError.empty() ? "the pack has no programs this renderer can run" : firstError;

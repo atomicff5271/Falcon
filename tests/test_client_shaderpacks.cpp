@@ -33,6 +33,14 @@ void test_glsl_preprocessor() {
         {"b.glsl", "float b() { return SCALE * 2.0; }\n"},
         {"sub/relative.fsh", "#include \"../b.glsl\"\n"},
         {"missing.fsh", "#include \"/lib/nothing.glsl\"\n"},
+        {"nested.fsh",
+         "#define ADD(a, b) ((a) + (b))\n"
+         "#define INNER(x) ((x) * 2)\n"
+         "float nested() { return INNER(INNER(3)); }\n"
+         "float spread() { return ADD(\n"
+         "  1,\n"
+         "  2\n"
+         "); }\n"},
     };
     const auto read = [&files](const std::string& path) -> std::optional<std::string> {
         const auto it = files.find(path);
@@ -58,6 +66,14 @@ void test_glsl_preprocessor() {
     const falcon::GlslPreprocessResult broken = missing.run("missing.fsh");
     CHECK(broken.errors.size() == 1);
     CHECK(!broken.errors.empty() && broken.errors[0].find("lib/nothing.glsl") != std::string::npos);
+
+    // A macro nested inside its own argument, and a call written over several lines (Photon's style).
+    falcon::GlslPreprocessor nested(read);
+    const falcon::GlslPreprocessResult spread = nested.run("nested.fsh");
+    CHECK(spread.errors.empty());
+    CHECK(spread.source.find("INNER") == std::string::npos);
+    CHECK(spread.source.find("ADD") == std::string::npos);
+    CHECK(spread.source.find("2\n);") == std::string::npos);
 }
 
 void test_shader_pack_layouts() {
@@ -289,6 +305,7 @@ void test_iris_properties() {
                "size.buffer.shadow=1024\n"
                "size.buffer.colortex3=0.5\n"
                "size.buffer.colortex5=1920x1080\n"
+               "size.buffer.colortex9=256 256\n"
                "program.gbuffers_hand.enabled=false\n";
     }
     const auto writeProgram = [&folder](const char* name, const char* body) {
@@ -325,6 +342,9 @@ void test_iris_properties() {
         CHECK(properties.sizes.count("colortex3") == 1 && std::fabs(properties.sizes.at("colortex3").scale - 0.5f) < 1e-6f);
         CHECK(properties.sizes.count("colortex5") == 1 && properties.sizes.at("colortex5").absolute);
         CHECK(properties.sizes.count("colortex5") == 1 && properties.sizes.at("colortex5").width == 1920 && properties.sizes.at("colortex5").height == 1080);
+        // (OptiFine also writes an absolute size separated by a space, as Mellow does)
+        CHECK(properties.sizes.count("colortex9") == 1 && properties.sizes.at("colortex9").absolute);
+        CHECK(properties.sizes.count("colortex9") == 1 && properties.sizes.at("colortex9").width == 256 && properties.sizes.at("colortex9").height == 256);
         CHECK(properties.sizes.count("shadow") == 1);
 
         const std::vector<falcon::IrisProgram> programs = falcon::readIrisPrograms(packs, *pack);
@@ -470,6 +490,37 @@ void test_iris_gl31_source() {
     CHECK(fullscreenVertex.find("gl_VertexID") != std::string::npos);
     CHECK(fullscreenVertex.find("gl_ModelViewProjectionMatrix") != std::string::npos);
     program.fullscreen = false;
+
+    // GLSL 1.40 compatibility rewrites: switch(uint(x)) -> switch(int(x)) (case labels are int),
+    // calls to fma() become falconFma() while a pack's own fma definition is left alone, a layout
+    // qualifier may span lines, and an `out` parameter must not hide the uniform declarations after it.
+    program.vertexSource =
+        "uniform int worldTime;\n"
+        "void f(out bool b) { b = true; }\n"
+        "void main() { gl_Position = vec4(0.0); }\n";
+    program.fragmentSource =
+        "uniform int worldTime;\n"
+        "layout(\n"
+        "    location = 0\n"
+        ") out vec4 custom2;\n"
+        "float fma(float a, float b, float c) { return a * b + c; }\n"
+        "void main() { int id = 1; switch(uint(id)) { case 1: break; } custom2 = vec4(fma(1.0, 2.0, 3.0)); }\n";
+    falcon::IrisShaderBindings vertexScopeBindings;
+    falcon::IrisShaderBindings fragmentScopeBindings;
+    const std::string scopedVertex = falcon::irisProgramSource(program, true, false, true, &vertexScopeBindings);
+    const std::string scopedFragment = falcon::irisProgramSource(program, false, false, true, &fragmentScopeBindings);
+    const std::size_t firstWorldTime = scopedVertex.find("uniform int worldTime;");
+    CHECK(firstWorldTime != std::string::npos);
+    CHECK(scopedVertex.find("uniform int worldTime;", firstWorldTime + 1) == std::string::npos);
+    CHECK(scopedFragment.find("layout(") == std::string::npos);
+    CHECK(scopedFragment.find("switch(int(id))") != std::string::npos);
+    CHECK(scopedFragment.find("falconFma(1.0, 2.0, 3.0)") != std::string::npos);
+    CHECK(scopedFragment.find("float fma(float a, float b, float c)") != std::string::npos);
+    bool custom2Bound = false;
+    for (const auto& [location, name] : fragmentScopeBindings.fragmentOutputs) {
+        if (location == 0 && name == "custom2") custom2Bound = true;
+    }
+    CHECK(custom2Bound);
 
     // The 3.3 path is unchanged.
     const std::string modern = falcon::irisProgramSource(program, false);
