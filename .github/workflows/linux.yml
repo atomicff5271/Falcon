@@ -148,12 +148,12 @@ jobs:
           printf 'shaderPack:ComplementaryReimagined_r5.10.1.zip\n' > "$RUNNER_TEMP/scratch/falcon_options.txt"
           run_shader_capture() {
             local out="$1" log="$2"; shift 2
-            timeout 240 env "$@" xvfb-run -a -s "-screen 0 1280x800x24" build/Falcon --assets "$RUNNER_TEMP/game/26.4/assets" --data "$RUNNER_TEMP/game/26.4" --game-dir "$RUNNER_TEMP/scratch" \
+            timeout 240 env -u FALCON_IRIS_NOCHAIN "$@" xvfb-run -a -s "-screen 0 1280x800x24" build/Falcon --assets "$RUNNER_TEMP/game/26.4/assets" --data "$RUNNER_TEMP/game/26.4" --game-dir "$RUNNER_TEMP/scratch" \
               --play "New World" --mute --render-distance 4@0.5 --gamemode creative --cam 96.5,72,73.5,-35,12 --size 854x480 --capture "shots/$out" --capture-after 10 > "$log" 2>&1 || true
           }
-          run_shader_capture world-gl31-shader.png gl31-shader.log FALCON_IRIS_NOCHAIN=0
+          run_shader_capture world-gl31-shader.png gl31-shader.log
           run_shader_capture world-gl31-shader-nochain.png gl31-shader-nochain.log FALCON_IRIS_NOCHAIN=1
-          run_shader_capture world-gl33-shader.png gl33-shader.log MESA_GL_VERSION_OVERRIDE=3.3 MESA_GLSL_VERSION_OVERRIDE=330 FALCON_IRIS_NOCHAIN=0
+          run_shader_capture world-gl33-shader.png gl33-shader.log MESA_GL_VERSION_OVERRIDE=3.3 MESA_GLSL_VERSION_OVERRIDE=330
           for log in gl31-shader.log gl31-shader-nochain.log gl33-shader.log; do
             echo "=== $log ==="
             grep -E "shaders:|\[iris\]|OpenGL error|error|failed|saved" "$log" | tail -80 || true
