@@ -282,6 +282,7 @@ private:
     std::array<std::array<int, 2>, 16> colortexPixels_{};
     int shadowSize_ = 2048;  // (IrisPipeline::kShadowSize until the pack asks for another)
     bool fboErrorLogged_ = false;  // (a pack whose outputs cannot share one framebuffer: said once)
+    bool fboFormatLogged_ = false;  // (a colortex format that had to fall back to RGBA8: said once)
     std::array<Target, 16> colortex_{};
     std::array<bool, 16> colortexClear_{};
     // Which colortex any of the pack's programs writes (enabled or not): the buffers that hold an
