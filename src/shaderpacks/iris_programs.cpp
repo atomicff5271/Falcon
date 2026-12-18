@@ -1160,7 +1160,9 @@ std::string irisFullscreenVertexSource(const std::string& fragmentSource, bool c
         }
     }
     const auto qualifierOf = [&qualifiers](const std::string& declaration) {
-        const auto it = qualifiers.find(declaration);
+        const std::size_t space = declaration.rfind(' ');
+        const std::string name = space == std::string::npos ? declaration : declaration.substr(space + 1);
+        const auto it = qualifiers.find(name);
         return it == qualifiers.end() ? std::string() : it->second;
     };
     std::string source = compatibility ? "#version 140\n" : "#version 330 core\n";
