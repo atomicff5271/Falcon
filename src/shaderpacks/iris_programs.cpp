@@ -76,6 +76,7 @@ std::string withoutNumber(const std::string& name) {
 std::map<std::string, std::string> environment(const ProgramSpec& spec, bool vertex) {
     std::map<std::string, std::string> macros;
     macros["MC_VERSION"] = "260300";  // (Minecraft 26.3, as Iris numbers the game's versions now)
+    macros["MC_HAND_DEPTH"] = "0.125";  // (the hand's depth share in Iris: 1/8 of the depth range)
     macros["MC_GL_VERSION"] = "330";
     macros["MC_GLSL_VERSION"] = "330";
     macros["IS_IRIS"] = "1";
@@ -381,6 +382,40 @@ vec4 irisShadow2DProj(sampler2D s, vec4 c) { return textureProj(s, c); }
 #define shadow2D(s, c) irisShadow2D(s, c)
 #define shadow2DProj(s, c) irisShadow2DProj(s, c)
 
+// Functions newer GLSL added that a pack written for GLSL 4.x may call without a version guard.
+#ifndef fma
+#define fma(a, b, c) ((a) * (b) + (c))
+#endif
+vec4 irisTextureGatherComponent(vec4 v, int component) {
+    if (component == 1) return vec4(v.y);
+    if (component == 2) return vec4(v.z);
+    if (component == 3) return vec4(v.w);
+    return vec4(v.x);
+}
+vec4 irisTextureGather(sampler2D s, vec2 c) {
+    vec2 size = vec2(textureSize(s, 0));
+    ivec2 base = ivec2(floor(c * size - 0.5));
+    return vec4(texelFetch(s, base, 0).x, texelFetch(s, base + ivec2(1, 0), 0).x,
+                texelFetch(s, base + ivec2(0, 1), 0).x, texelFetch(s, base + ivec2(1, 1), 0).x);
+}
+vec4 irisTextureGather(sampler2D s, vec2 c, int component) {
+    vec2 size = vec2(textureSize(s, 0));
+    ivec2 base = ivec2(floor(c * size - 0.5));
+    return vec4(irisTextureGatherComponent(texelFetch(s, base, 0), component).x,
+                irisTextureGatherComponent(texelFetch(s, base + ivec2(1, 0), 0), component).x,
+                irisTextureGatherComponent(texelFetch(s, base + ivec2(0, 1), 0), component).x,
+                irisTextureGatherComponent(texelFetch(s, base + ivec2(1, 1), 0), component).x);
+}
+vec4 irisTextureGatherOffsets(sampler2D s, vec2 c, ivec2 offsets[4]) {
+    vec2 size = vec2(textureSize(s, 0));
+    return vec4(textureLod(s, c + vec2(offsets[0]) / size, 0.0).x,
+                textureLod(s, c + vec2(offsets[1]) / size, 0.0).x,
+                textureLod(s, c + vec2(offsets[2]) / size, 0.0).x,
+                textureLod(s, c + vec2(offsets[3]) / size, 0.0).x);
+}
+#define textureGather irisTextureGather
+#define textureGatherOffsets irisTextureGatherOffsets
+
 // What renderStage is: the game's own list, which packs compare against by name.
 #define MC_RENDER_STAGE_NONE 0
 #define MC_RENDER_STAGE_SKY 1
@@ -538,6 +573,11 @@ layout(location = 4) in vec2 at_light;
 
 const mat4 irisTextureMatrices[4] = mat4[4](mat4(1.0), mat4(1.0), mat4(1.0), mat4(1.0));
 
+#define vaPosition at_pos
+#define vaNormal at_normal
+#define vaColor at_color
+#define vaUV0 at_uv
+#define vaUV2 at_light
 #define gl_Vertex vec4(at_pos, 1.0)
 #define gl_Color at_color
 #define gl_Normal at_normal
@@ -990,6 +1030,41 @@ int rewriteLegacyFragmentOutputs(std::string& source) {
     return highest;
 }
 
+// GLSL 1.40 requires a switch's case labels to have the switch expression's own integer type,
+// whereas GLSL 4.x allows uint case labels under an int expression and vice versa. Mellow writes
+// `switch(uint(id)) { case 10021: ... }`: make it an int switch so the int case labels match.
+void rewriteSwitchTypes(std::string& source) {
+    std::string out;
+    out.reserve(source.size());
+    std::size_t i = 0;
+    while (i < source.size()) {
+        if (!isCompatIdentStart(source[i])) {
+            out.push_back(source[i]);
+            ++i;
+            continue;
+        }
+        std::size_t end = i + 1;
+        while (end < source.size() && isCompatIdentChar(source[end])) ++end;
+        const std::string word = source.substr(i, end - i);
+        out += word;
+        i = end;
+        if (word != "switch") continue;
+        std::size_t p = i;
+        while (p < source.size() && std::isspace(static_cast<unsigned char>(source[p])) != 0) out.push_back(source[p++]);
+        i = p;
+        if (p + 4 <= source.size() && source.compare(p, 4, "uint") == 0 &&
+            (p + 4 == source.size() || !isCompatIdentChar(source[p + 4]))) {
+            std::size_t q = p + 4;
+            while (q < source.size() && std::isspace(static_cast<unsigned char>(source[q])) != 0) ++q;
+            if (q < source.size() && source[q] == '(') {
+                out += "int";
+                i = p + 4;
+            }
+        }
+    }
+    source = std::move(out);
+}
+
 // Removes `layout(location = N)` from declarations and records the binding, for a driver whose
 // GLSL has no layout qualifiers. Other layout(...) qualifiers are left as they are (a pack feature
 // that needs them will fail to compile and be skipped as a pass).
@@ -1123,6 +1198,7 @@ std::string irisProgramSource(const IrisProgram& program, bool vertex, bool spri
     int legacyOutput = -1;
     if (compatibility) {
         body = stripExtensionDirectives(body);
+        rewriteSwitchTypes(body);
         if (!vertex) legacyOutput = rewriteLegacyFragmentOutputs(body);
     }
     const std::set<std::string> declared = declaredNames(body);

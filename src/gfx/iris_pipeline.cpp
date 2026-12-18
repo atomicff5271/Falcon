@@ -1411,6 +1411,11 @@ void IrisPipeline::runFullscreenPass(Pass& pass, const IrisFrame& frame, bool to
     if (toScreen) {
         gl::BindFramebuffer(gl::FRAMEBUFFER, 0);
     } else {
+        // (ensureAlt binds its scratch framebuffer: make every ping-pong texture before binding the
+        // pass's own framebuffer, or the attachments below would land on whichever FBO was last bound)
+        for (const int index : pass.targets) {
+            if (index >= 0 && index < 16) ensureAlt(colortex_[static_cast<std::size_t>(index)]);
+        }
         gl::BindFramebuffer(gl::FRAMEBUFFER, compositeFbo_);
         checkGl("runFullscreenPass bind");
         std::vector<gl::GLenum> buffers;
@@ -1418,7 +1423,6 @@ void IrisPipeline::runFullscreenPass(Pass& pass, const IrisFrame& frame, bool to
             const int index = pass.targets[slot];
             if (index < 0 || index >= 16) continue;
             Target& target = colortex_[static_cast<std::size_t>(index)];
-            ensureAlt(target);
             gl::FramebufferTexture2D(gl::FRAMEBUFFER, attachmentOf(static_cast<int>(slot)), gl::TEXTURE_2D,
                                      target.altTexture, 0);
             buffers.push_back(attachmentOf(static_cast<int>(slot)));

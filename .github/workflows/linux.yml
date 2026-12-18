@@ -73,8 +73,9 @@ jobs:
           curl -L --fail --retry 2 --max-time 120 -o "$RUNNER_TEMP/shaderpacks/photon_v1.4.zip" "https://cdn.modrinth.com/data/lLqFfGNs/versions/BnGklH5y/photon_v1.4.zip"
           for pack in ComplementaryReimagined_r5.10.1.zip ComplementaryUnbound_r5.10.1.zip MakeUp-UltraFast-9.6b.zip Mellow-v3.5.1.zip photon_v1.4.zip; do
             echo "=== $pack ==="
-            xvfb-run -a build/tests/falcon_iris_check "$RUNNER_TEMP/shaderpacks" "$pack" > "iris31-$pack.log" 2>&1 || true
-            grep -E "programs,|FAILED|error:|link: error|OpenGL [0-9]" "iris31-$pack.log" | tail -30 || true
+            mkdir -p "probe-dumps/$pack"
+            FALCON_DUMP_GLSL="$GITHUB_WORKSPACE/probe-dumps/$pack" xvfb-run -a build/tests/falcon_iris_check "$RUNNER_TEMP/shaderpacks" "$pack" > "iris31-$pack.log" 2>&1 || true
+            grep -E "programs,|FAILED|error:|link: error|OpenGL [0-9]" "iris31-$pack.log" | tail -40 || true
           done
 
       - name: What the programs link against
@@ -170,6 +171,16 @@ jobs:
             grep -E "shaders:|\[iris\]|OpenGL error|error|failed|saved" "$log" | tail -80 || true
           done
           ls -l shots/world-gl31-shader.png shots/world-gl31-shader-nochain.png shots/world-gl33-shader.png shots/world-gl31-makeup.png || true
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: iris-probe
+          path: |
+            iris31-*.log
+            probe-dumps
+          if-no-files-found: ignore
+          retention-days: 7
 
       - uses: actions/upload-artifact@v4
         if: always()
