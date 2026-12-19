@@ -134,7 +134,7 @@ macOS, OpenSSL supplies TLS and cryptography; Windows uses WinHTTP and the Windo
 | | |
 | --- | --- |
 | **Operating systems** | Windows 10/11 (x86-64); Linux (x86-64, glibc 2.35 or newer); macOS (Intel, or Apple silicon through Rosetta) |
-| **Graphics** | OpenGL 3.3 or newer (4.5 where available). Vulkan 1.3 is optional. |
+| **Graphics** | OpenGL 3.1 or newer 3.3 recommended (4.5 where available). Vulkan 1.3 is optional. |
 | **Launcher web view** | WebView2 on Windows (ships with Windows 11 and with Microsoft Edge on Windows 10); WebKitGTK 4.1 and GTK 3 on Linux; WKWebView on macOS |
 | **Account** | Optional: a Microsoft account for your profile and online servers, or an offline local player |
 | **Java** | Not required |
