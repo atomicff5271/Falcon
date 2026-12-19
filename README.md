@@ -10,6 +10,8 @@
 ![Platforms](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS-lightgrey.svg)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 
+> **Credit:** Falcon was originally created by **itarqos5** at [github.com/itarqos5/Falcon](https://github.com/itarqos5/Falcon). This repository is a modified copy of that project; the main credit for Falcon belongs to the original author and repository. Changes here are additions on top of that work.
+
 Falcon rebuilds the Minecraft: Java Edition client from the ground up: the title screen and menus, the
 world generator, survival and creative gameplay, multiplayer, and OpenGL and Vulkan renderers. It does
 not wrap the Java client and does not start a JVM. The companion **Falcon Launcher** opens with a
@@ -157,7 +159,7 @@ use the local copies.
 ## Installation
 
 Prebuilt launcher packages are produced for tagged releases and published on the
-[Releases](https://github.com/1230ahmadqwerty-svg/Falcon/releases) page. Download the package
+[Releases](https://github.com/atomicff5271/Falcon/releases) page. Download the package
 for your platform, verify it against the published checksum where one is provided, and run the
 launcher. If no package exists for your platform, build from source below. The launcher embeds both
 client builds and uses the platform web view instead of bundling a browser: WebView2 on Windows,
@@ -176,7 +178,7 @@ Run these from a **Developer PowerShell for Visual Studio** (or after `vcvars64.
 `cl.exe`, `rc.exe`, and the Windows SDK are on `PATH`.
 
 ```powershell
-git clone https://github.com/1230ahmadqwerty-svg/Falcon.git
+git clone https://github.com/atomicff5271/Falcon.git
 cd Falcon
 
 # Client
@@ -403,6 +405,12 @@ More detail:
 - [`docs/JVM.md`](docs/JVM.md) and [`docs/jvm-bridge.md`](docs/jvm-bridge.md): the Java bytecode bridge.
 - [`docs/mods/`](docs/mods): the WebAssembly mod API and its sandbox.
 - [`docs/LOGS.md`](docs/LOGS.md) and [`docs/RELEASE.md`](docs/RELEASE.md): logging and release builds.
+
+## Credits
+
+Falcon was created by **itarqos5**. The original repository is
+[github.com/itarqos5/Falcon](https://github.com/itarqos5/Falcon), and the main credit for the project
+belongs there. This repository is a modified copy of that work.
 
 ## License
 

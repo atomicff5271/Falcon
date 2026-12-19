@@ -8,7 +8,7 @@
 // version, so 26.3's tables can never end up being read as 26.4's (their block and item ids differ).
 namespace launcher {
 
-inline constexpr const char* kDataTablesUrl = "https://github.com/1230ahmadqwerty-svg/Falcon/releases/download/data-tables-26.4/falcon-data-26.4.zip";
+inline constexpr const char* kDataTablesUrl = "https://github.com/atomicff5271/Falcon/releases/download/data-tables-26.4/falcon-data-26.4.zip";
 inline constexpr const char* kDataTablesSha256 = "b4cddc78f55072a66f78f11b2d6ff6788d97de85b5a124cebba1a06ae91a92e9";
 inline constexpr unsigned long long kDataTablesSize = 2608966;
 

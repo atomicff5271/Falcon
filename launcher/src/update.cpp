@@ -32,7 +32,7 @@ namespace fs = std::filesystem;
 
 namespace {
 
-constexpr const char* kLatestReleaseUrl = "https://api.github.com/repos/itarqos5/Falcon/releases/latest";
+constexpr const char* kLatestReleaseUrl = "https://api.github.com/repos/atomicff5271/Falcon/releases/latest";
 constexpr const char* kLauncherAssetName = "FalconLauncher.exe";
 
 }  // namespace

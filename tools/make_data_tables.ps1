@@ -3,7 +3,7 @@ param(
     [string]$Out = (Join-Path $env:TEMP 'falcon-data-tables'),
     [string]$Version = '26.4',
     [string]$Tag = '',                                    # the release the zip will be uploaded to, e.g. v1.2.0 (default: the version in the launcher's CMakeLists)
-    [string]$Repo = '1230ahmadqwerty-svg/Falcon'         # the GitHub repository whose release holds the zip
+    [string]$Repo = 'atomicff5271/Falcon'                # the GitHub repository whose release holds the zip
 )
 # Makes the zip of Falcon's data tables that the launcher downloads (launcher/src/game_files.cpp: GameFiles::dataTableFiles) and puts its address and SHA-256 into
 # launcher/src/data_tables.hpp. Run it when the tables change, then build the launcher and upload the zip to the release of that tag.
