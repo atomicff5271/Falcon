@@ -60,7 +60,7 @@ export function SettingsPage({ state }: { state: LauncherState }) {
               <Avatar name={account.name} avatar={account.avatar} size={40} />
               <div>
                 <div className="setting-title">{account.name}</div>
-                <div className="setting-desc">{account.offline ? 'Offline account / local player' : 'Signed in with Microsoft'}</div>
+                <div className="setting-desc">Signed in with Microsoft</div>
               </div>
             </div>
             <div className="setting-control">

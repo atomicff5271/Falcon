@@ -19,7 +19,6 @@ struct MinecraftAccount {
     int expiresInSeconds = 0;
     bool ownsGame = false;    // the entitlements list "game_minecraft" or "product_minecraft"
     bool hasProfile = false;
-    bool offline = false;     // a local player made up by the launcher: no Microsoft account, no ownership check
     std::string uuid;         // 32 hex digits, no dashes
     std::string name;
     std::string skinUrl;      // the active skin's texture on textures.minecraft.net, empty when there is none

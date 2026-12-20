@@ -135,7 +135,6 @@ p { line-height: 1.55; }
 .account-row { display: flex; align-items: center; gap: 14px; margin-bottom: 16px; }
 .account-name { color: var(--text); font-size: 16px; font-weight: 700; word-break: break-all; }
 .owns { display: inline-flex; align-items: center; gap: 5px; margin-top: 3px; color: var(--green); font-size: 12.5px; font-weight: 600; }
-.account-kind { display: inline-flex; align-items: center; gap: 5px; margin-top: 3px; color: var(--muted); font-size: 12.5px; font-weight: 600; }
 .avatar-img { display: block; image-rendering: pixelated; background: var(--super); }
 .avatar-fallback { display: grid; place-items: center; background: var(--super); color: var(--text); font-weight: 800; letter-spacing: 0.5px; }
 
@@ -186,16 +185,6 @@ p { line-height: 1.55; }
 .auth-wait { display: flex; align-items: center; gap: 10px; margin-top: 6px; color: var(--text-2); }
 .auth-note { color: var(--orange); font-size: 12.5px; }
 .auth-fine { display: flex; align-items: center; gap: 6px; margin-top: 4px; color: var(--muted); font-size: 12px; }
-.auth-sep { width: 100%; display: flex; align-items: center; gap: 12px; margin-top: 6px; color: var(--muted); font-size: 11px; font-weight: 700; letter-spacing: 0.09em; text-transform: uppercase; }
-.auth-sep::before, .auth-sep::after { content: ''; flex: 1; height: 1px; background: var(--line); }
-.offline-form { width: 100%; display: flex; flex-direction: column; gap: 7px; text-align: left; }
-.offline-label { color: var(--text-2); font-size: 12.5px; font-weight: 600; }
-.offline-row { display: flex; gap: 8px; }
-.offline-input { flex: 1; min-width: 0; height: 38px; padding: 0 12px; border: 0; border-radius: 12px; background: var(--super); color: var(--text); font-size: 14px; user-select: text; }
-.offline-input::placeholder { color: var(--muted); }
-.offline-input:focus-visible { outline: 2px solid var(--brand); outline-offset: 1px; }
-.offline-input:disabled { opacity: 0.6; }
-.offline-row .btn { margin-top: 0; flex: none; }
 .setup-card { display: flex; flex-direction: column; gap: 16px; padding: 24px; }
 .setup-head { display: flex; align-items: center; gap: 14px; }
 .setup-head img { border-radius: 10px; }

@@ -19,8 +19,6 @@ export interface Account {
   uuid: string;
   owns: boolean;
   hasProfile: boolean;
-  /** A local player: no Microsoft account, and no ownership claim. */
-  offline: boolean;
   /** The player's head as a data: address (a small PNG); empty when there is no skin to show. */
   avatar: string;
 }
@@ -100,7 +98,7 @@ export interface ShaderPackInfo {
 
 export interface LauncherState {
   phase: Phase;
-  app: { version: string; mock: boolean; offline: boolean; gameVersion: string; clientBundled: boolean; gameDir: string; platform: 'windows' | 'linux' | 'macos' };
+  app: { version: string; mock: boolean; gameVersion: string; clientBundled: boolean; gameDir: string; platform: 'windows' | 'linux' | 'macos' };
   setup: { steps: StepState[]; error: ErrorInfo | null };
   auth: {
     configured: boolean;

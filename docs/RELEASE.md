@@ -27,11 +27,11 @@ tools\release_windows.ps1 -Sign -CertThumbprint <sha1>   # signed package
 
 The script runs these steps in this order, which is the only order that keeps every signature valid:
 
-1. `cmake --preset release` and `cmake --build build --target falcon_client_licensed falcon_client`.
-2. Sign `build\licensed\Falcon.exe` and `build\Falcon.exe` (the two clients that are about to be embedded).
-3. Verify both signatures.
+1. `cmake --preset release` and `cmake --build build --target falcon_client_licensed`.
+2. Sign `build\licensed\Falcon.exe` (the client that is about to be embedded).
+3. Verify its signature.
 4. `cmake --build build --target falcon_launcher`. The generated resource script
-   (`launcher/CMakeLists.txt`, `FALCON_CLIENT_LICENSED` and `FALCON_CLIENT_OFFLINE` RCDATA) hands both clients to `windres`, which copies their **bytes**: a signed client
+   (`launcher/CMakeLists.txt`, `FALCON_CLIENT_LICENSED` RCDATA) hands the client to `windres`, which copies its **bytes**: a signed client
    stays signed inside the launcher's resources, and the launcher writes those bytes to disk unchanged.
 5. Sign `dist-launcher\FalconLauncher.exe`.
 6. Verify it.
@@ -59,8 +59,8 @@ project can obtain (organisation or individual validation). Notes:
   With it empty, any valid signature is accepted and an unsigned client is reported in `launcher.log` and allowed (that is what a
   build made before the certificate exists does). The same value is what `verifyFileSignature()` reads in
   `launcher/src/setup.cpp`.
-* The clients and the launcher are signed **separately and all**: each client is a file that is written to
-  `%LOCALAPPDATA%\Falcon\client\…` and executed, so each one has to carry a signature.
+* The client and the launcher are signed **separately and both**: the client is a file that is written to
+  `%LOCALAPPDATA%\Falcon\client\…` and executed, so it has to carry a signature.
 
 Once a certificate exists, the recommended flow is: `git tag vX.Y.Z` → `tools\release_windows.ps1 -Sign -CertThumbprint … -Publisher "…"`
 → `gh release upload`.
@@ -74,7 +74,7 @@ first time (or `xattr -dr com.apple.quarantine FalconLauncher.app`). Signing it 
 
 | What | How | Where |
 | --- | --- | --- |
-| the bundled clients | SHA-256 of the embedded bytes against the copy on disk, before either is used | `launcher/src/setup.cpp`, `installBundledClient` |
+| the bundled client | SHA-256 of the embedded bytes against the copy on disk, before it is used | `launcher/src/setup.cpp`, `installBundledClient` |
 | the client about to run | Authenticode (whole chain, offline, no UI). Invalid → nothing starts; unsigned → logged and allowed; signed by another publisher → Invalid | `verifyFileSignature`, called from `app.cpp` |
 | the WebView2 bootstrapper | Authenticode, and the signer must be Microsoft. It is downloaded under a name of its own into `%TEMP%`, and is deleted if it does not verify | `installWebView2Runtime` |
 | Falcon's data tables | SHA-256 carried in the binary (`launcher/src/data_tables.hpp`), not downloaded | `game_files.cpp` |
@@ -87,8 +87,8 @@ signature is checked as well.
 
 ## Why the client is still inside the launcher
 
-One file to download, nothing to unzip, and the launcher and the clients can never be out of step: a new launcher always carries the
-clients it was built with, and client folders from older builds are removed on the next start. Shipping the files separately would move
+One file to download, nothing to unzip, and the launcher and the client can never be out of step: a new launcher always carries the
+client it was built with, and client folders from older builds are removed on the next start. Shipping the files separately would move
 the same trust decision to the user ("did you keep both together?") without removing any code. If that ever changes, the extraction
 step (`installBundledClient`) is the only place that would have to go: everything else takes the client's path as a parameter.
 

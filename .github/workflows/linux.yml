@@ -43,7 +43,7 @@ jobs:
       - name: Build the client
         run: cmake --build --preset release -j 4 -- -k 0
 
-      - name: Build the launcher (with both clients inside it - licensed and offline)
+      - name: Build the launcher (with the client that checks ownership inside it)
         run: cmake --build --preset launcher -j 4 -- -k 0
 
       - name: Shader pack compilation on OpenGL 3.1 (GLSL 140)
@@ -91,7 +91,7 @@ jobs:
           FALCON_LAUNCHER_LOG_STDERR: '1'
         run: |
           mkdir -p shots
-          for state in signin offline home running; do
+          for state in signin home running; do
             xvfb-run -a -s "-screen 0 1280x800x24" dist-launcher/FalconLauncher --mock $state --screenshot shots/launcher-$state.png --wait 2500 || echo "screenshot of $state failed"
           done
           xvfb-run -a -s "-screen 0 1280x800x24" dist-launcher/FalconLauncher --selftest-signin; echo "sign-in self-test exit code $?"

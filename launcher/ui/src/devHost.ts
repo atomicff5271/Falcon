@@ -20,10 +20,10 @@ function devAvatar(): string {
 
 const base = (): LauncherState => ({
   phase: 'home',
-  app: { version: '1.4.5', mock: true, offline: false, gameVersion: '26.4', clientBundled: true, gameDir: 'C:/Users/you/AppData/Local/Falcon/game/26.4', platform: 'windows' },
+  app: { version: '1.4.5', mock: true, gameVersion: '26.4', clientBundled: true, gameDir: 'C:/Users/you/AppData/Local/Falcon/game/26.4', platform: 'windows' },
   setup: { steps: [], error: null },
   auth: { configured: true, status: 'signedIn', message: '', error: null },
-  account: { name: 'FalconPlayer', uuid: '069a79f444e94726a5befca90e38aaf5', owns: true, hasProfile: true, offline: false, avatar: devAvatar() },
+  account: { name: 'FalconPlayer', uuid: '069a79f444e94726a5befca90e38aaf5', owns: true, hasProfile: true, avatar: devAvatar() },
   game: { status: 'ready', phase: '', label: '', done: 0, total: 0, error: null, version: '26.4', data: true },
   settings: { keepOpen: true },
   mods: { dir: 'C:/Users/you/AppData/Local/Falcon/mods', gameVersion: '26.4', installed: {}, busy: {}, blocked: [] },
@@ -58,9 +58,6 @@ function stateFor(name: string): LauncherState {
       break;
     case 'missing':
       s.game.status = 'missing';
-      break;
-    case 'offline':
-      s.account = { name: 'Steve', uuid: '5627dd98e6be3c21b8a8e92344183641', owns: false, hasProfile: true, offline: true, avatar: '' };
       break;
     case 'notowned':
       s.account!.owns = false;
@@ -116,18 +113,6 @@ export function createDevHost(deliver: (message: unknown) => void): { send: (mes
       if (request.method === 'uiReady') {
         state = stateFor(window.location.hash.replace('#', ''));
         deliver({ event: 'state', state });
-      }
-      if (request.method === 'useOfflineAccount') {
-        const name = String(request.params?.name ?? 'Player');
-        state = {
-          ...state,
-          phase: 'home',
-          auth: { ...state.auth, status: 'signedIn', message: '', error: null },
-          account: { name, uuid: '5627dd98e6be3c21b8a8e92344183641', owns: false, hasProfile: true, offline: true, avatar: '' },
-        };
-        deliver({ event: 'state', state });
-        deliver({ id: request.id, ok: true, result: {} });
-        return;
       }
       if (request.method === 'signOut') {
         state = { ...state, phase: 'signin', account: null, auth: { ...state.auth, status: 'signedOut', message: '', error: null } };

@@ -18,13 +18,10 @@ set(FALCON_LAUNCHER_MS_CLIENT_ID "" CACHE STRING "Azure application (client) id 
 # the log and allowed. It has to match the signer name the certificate shows, which is what verifyFileSignature() reads.
 set(FALCON_LAUNCHER_PUBLISHER "" CACHE STRING "Authenticode signer the Falcon client must be signed by (empty: any valid signature; unsigned allowed)")
 
-# Both clients the launcher can start: the one with the ownership check (for a Microsoft account), and the one without it (for a local player, who
-# has no account to check). Both are embedded, and the launcher extracts the one the chosen account needs. Online-mode servers still need a real
-# account, whichever client is started.
+# The client the launcher bundles: built with the ownership check (for a Microsoft account). It is embedded, and the launcher extracts it during
+# setup. Online-mode servers still need a real account.
 set(FALCON_LAUNCHER_LICENSED_CLIENT_TARGET falcon_client_licensed)
 set(FALCON_LAUNCHER_LICENSED_CLIENT_FILE "${CMAKE_BINARY_DIR}/licensed/Falcon${CMAKE_EXECUTABLE_SUFFIX}")
-set(FALCON_LAUNCHER_OFFLINE_CLIENT_TARGET falcon_client)
-set(FALCON_LAUNCHER_OFFLINE_CLIENT_FILE "${CMAKE_BINARY_DIR}/Falcon${CMAKE_EXECUTABLE_SUFFIX}")
 
 # ---------------------------------------------------------------------------
 # WebView2 SDK (Windows): the headers and the 190 KB loader DLL (which finds the runtime Windows already has).
@@ -126,7 +123,6 @@ if(WIN32)
 1 24 \"${CMAKE_CURRENT_SOURCE_DIR}/src/launcher.manifest\"
 LAUNCHER_UI RCDATA \"${UI_DIST}/index.html\"
 FALCON_CLIENT_LICENSED RCDATA \"$<TARGET_FILE:${FALCON_LAUNCHER_LICENSED_CLIENT_TARGET}>\"
-FALCON_CLIENT_OFFLINE RCDATA \"$<TARGET_FILE:${FALCON_LAUNCHER_OFFLINE_CLIENT_TARGET}>\"
 WEBVIEW2_LOADER RCDATA \"${WV2_LOADER}\"
 
 1 VERSIONINFO
@@ -155,10 +151,10 @@ PRODUCTVERSION ${PROJECT_VERSION_MAJOR},${PROJECT_VERSION_MINOR},${PROJECT_VERSI
 }
 ")
     set_source_files_properties("${LAUNCHER_RC}" PROPERTIES GENERATED TRUE
-        OBJECT_DEPENDS "${UI_DIST}/index.html;${FALCON_LAUNCHER_LICENSED_CLIENT_FILE};${FALCON_LAUNCHER_OFFLINE_CLIENT_FILE};${WV2_LOADER};${FALCON_ICO}")
+        OBJECT_DEPENDS "${UI_DIST}/index.html;${FALCON_LAUNCHER_LICENSED_CLIENT_FILE};${WV2_LOADER};${FALCON_ICO}")
     # (Its own target so windres gets no -I flags, as with the game's resource file.)
     add_library(falcon_launcher_rc OBJECT EXCLUDE_FROM_ALL "${LAUNCHER_RC}")
-    add_dependencies(falcon_launcher_rc falcon_launcher_ui ${FALCON_LAUNCHER_LICENSED_CLIENT_TARGET} ${FALCON_LAUNCHER_OFFLINE_CLIENT_TARGET} falcon_icon)
+    add_dependencies(falcon_launcher_rc falcon_launcher_ui ${FALCON_LAUNCHER_LICENSED_CLIENT_TARGET} falcon_icon)
 
     add_executable(falcon_launcher WIN32 EXCLUDE_FROM_ALL
         src/main.cpp
@@ -209,12 +205,6 @@ _falcon_client_licensed_start:
 .incbin \"$<TARGET_FILE:${FALCON_LAUNCHER_LICENSED_CLIENT_TARGET}>\"
 _falcon_client_licensed_end:
 .p2align 4
-.globl _falcon_client_offline_start
-.globl _falcon_client_offline_end
-_falcon_client_offline_start:
-.incbin \"$<TARGET_FILE:${FALCON_LAUNCHER_OFFLINE_CLIENT_TARGET}>\"
-_falcon_client_offline_end:
-.p2align 4
 .globl _falcon_ui_start
 .globl _falcon_ui_end
 _falcon_ui_start:
@@ -228,9 +218,9 @@ _falcon_icon_start:
 _falcon_icon_end:
 ")
     set_source_files_properties("${LAUNCHER_ASM}" PROPERTIES GENERATED TRUE
-        OBJECT_DEPENDS "${UI_DIST}/index.html;${FALCON_LAUNCHER_LICENSED_CLIENT_FILE};${FALCON_LAUNCHER_OFFLINE_CLIENT_FILE};${CMAKE_SOURCE_DIR}/resources/falcon_icon.png")
+        OBJECT_DEPENDS "${UI_DIST}/index.html;${FALCON_LAUNCHER_LICENSED_CLIENT_FILE};${CMAKE_SOURCE_DIR}/resources/falcon_icon.png")
     add_library(falcon_launcher_embedded OBJECT EXCLUDE_FROM_ALL "${LAUNCHER_ASM}")
-    add_dependencies(falcon_launcher_embedded falcon_launcher_ui ${FALCON_LAUNCHER_LICENSED_CLIENT_TARGET} ${FALCON_LAUNCHER_OFFLINE_CLIENT_TARGET})
+    add_dependencies(falcon_launcher_embedded falcon_launcher_ui ${FALCON_LAUNCHER_LICENSED_CLIENT_TARGET})
 
     # The Mac window host is Objective-C++ and is written under ARC.
     set_source_files_properties(src/webview_host_mac.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
@@ -276,12 +266,6 @@ falcon_client_licensed_start:
 .incbin \"$<TARGET_FILE:${FALCON_LAUNCHER_LICENSED_CLIENT_TARGET}>\"
 falcon_client_licensed_end:
 .balign 16
-.global falcon_client_offline_start
-.global falcon_client_offline_end
-falcon_client_offline_start:
-.incbin \"$<TARGET_FILE:${FALCON_LAUNCHER_OFFLINE_CLIENT_TARGET}>\"
-falcon_client_offline_end:
-.balign 16
 .global falcon_ui_start
 .global falcon_ui_end
 falcon_ui_start:
@@ -296,9 +280,9 @@ falcon_icon_end:
 .section .note.GNU-stack,\"\",@progbits
 ")
     set_source_files_properties("${LAUNCHER_ASM}" PROPERTIES GENERATED TRUE
-        OBJECT_DEPENDS "${UI_DIST}/index.html;${FALCON_LAUNCHER_LICENSED_CLIENT_FILE};${FALCON_LAUNCHER_OFFLINE_CLIENT_FILE};${CMAKE_SOURCE_DIR}/resources/falcon_icon.png")
+        OBJECT_DEPENDS "${UI_DIST}/index.html;${FALCON_LAUNCHER_LICENSED_CLIENT_FILE};${CMAKE_SOURCE_DIR}/resources/falcon_icon.png")
     add_library(falcon_launcher_embedded OBJECT EXCLUDE_FROM_ALL "${LAUNCHER_ASM}")
-    add_dependencies(falcon_launcher_embedded falcon_launcher_ui ${FALCON_LAUNCHER_LICENSED_CLIENT_TARGET} ${FALCON_LAUNCHER_OFFLINE_CLIENT_TARGET})
+    add_dependencies(falcon_launcher_embedded falcon_launcher_ui ${FALCON_LAUNCHER_LICENSED_CLIENT_TARGET})
 
     add_executable(falcon_launcher EXCLUDE_FROM_ALL
         src/main.cpp
@@ -329,7 +313,6 @@ if(FALCON_BUILD_TESTS)
         # each one named and allowed to stay undefined, which is the empty blob the reader already handles.
         target_link_options(falcon_launcher_tests PRIVATE
             -Wl,-U,_falcon_client_licensed_start -Wl,-U,_falcon_client_licensed_end
-            -Wl,-U,_falcon_client_offline_start -Wl,-U,_falcon_client_offline_end
             -Wl,-U,_falcon_ui_start -Wl,-U,_falcon_ui_end
             -Wl,-U,_falcon_icon_start -Wl,-U,_falcon_icon_end)
     endif()

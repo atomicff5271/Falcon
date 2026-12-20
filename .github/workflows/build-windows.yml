@@ -1,7 +1,6 @@
-# Builds the Windows launcher as one self-contained exe. The launcher embeds both Falcon client
-# builds (the licensed one with the ownership check for Microsoft accounts, and the offline one
-# for local players) plus the React UI, so this single FalconLauncher.exe is all that is needed
-# to run the launcher and the game.
+# Builds the Windows launcher as one self-contained exe. The launcher embeds the Falcon client
+# (built with the ownership check) plus the React UI, so this single FalconLauncher.exe is all that
+# is needed to run the launcher and the game.
 name: Windows build
 
 on:
@@ -31,7 +30,7 @@ jobs:
       - name: Configure
         run: cmake --preset release
 
-      # Building the launcher target builds and embeds both clients and the UI it carries, so
+      # Building the launcher target builds and embeds the client and the UI it carries, so
       # dist-launcher/FalconLauncher.exe is the single file to download and run.
       - name: Build the single-file Windows launcher
         run: cmake --build --preset launcher -j 4

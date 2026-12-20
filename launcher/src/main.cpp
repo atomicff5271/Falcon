@@ -2,9 +2,6 @@
 // the (bundled) Falcon client. The window is a web view showing a React page; everything it can ask for is in app.hpp.
 //
 // Options (all for development):  --mock [state]         pretend flows with no network or disk; with a state the UI is frozen in it
-//                                  --offline [name]       start as a local player, with no Microsoft account (FALCON_OFFLINE=1 and
-//                                                         FALCON_OFFLINE_NAME=<name> do the same); the account page can still be used to
-//                                                         switch to Microsoft
 //                                  --screenshot <file.png> [--wait <ms>]   draw the UI off-screen, save it, write <file>.txt with the timings, exit
 //                                  --selftest-signin      open the Microsoft sign-in window invisibly, check that it hands back the redirect and that it can be cancelled (no network), exit code 0 when it does
 //                                  --selftest-tables <dir>   download Falcon's data tables into <dir>/26.4 like the installation does (real network), check them, write <dir>/selftest-tables.txt, exit code 0 when they are good
@@ -58,8 +55,6 @@ namespace fs = std::filesystem;
 struct Args {
     bool mock = false;
     std::string mockState;
-    bool offline = false;           // --offline [name]
-    std::string offlineName;
     std::wstring screenshot;
     int waitMs = 1500;
     bool devtools = false;
@@ -98,9 +93,6 @@ Args parseArgs(int, char**) {
             args.selfTestUpdate = argv[++i];
         } else if (a == L"--selftest-signin") {
             args.selfTestSignIn = true;
-        } else if (a == L"--offline") {
-            args.offline = true;
-            if (i + 1 < argc && argv[i + 1][0] != L'-') args.offlineName = narrow(argv[++i]);
         } else if (a == L"--verify-signature" && i + 1 < argc) {
             args.verifySignature = argv[++i];
         } else if (a == L"--devtools") {
@@ -134,9 +126,6 @@ Args parseArgs(int argc, char** argv) {
             args.selfTestUpdate = widen(argv[++i]);
         } else if (a == "--selftest-signin") {
             args.selfTestSignIn = true;
-        } else if (a == "--offline") {
-            args.offline = true;
-            if (i + 1 < argc && argv[i + 1][0] != '-') args.offlineName = argv[++i];
         } else if (a == "--verify-signature" && i + 1 < argc) {
             args.verifySignature = widen(argv[++i]);
         } else if (a == "--devtools") {
@@ -307,8 +296,6 @@ using Instance = void*;
 int launcherMain(Instance instance, const Args& args) {
     [[maybe_unused]] const Instance unusedOnLinux = instance;
     const bool testRun = args.mock || args.selfTestSignIn || !args.screenshot.empty();
-    const char* offlineEnv = std::getenv("FALCON_OFFLINE");
-    const bool offlineRequested = args.offline || (offlineEnv != nullptr && *offlineEnv != '\0' && std::string(offlineEnv) != "0");
     logLine(std::string("Falcon Launcher ") + FALCON_LAUNCHER_VERSION + " starting");
     if (!args.verifySignature.empty()) return verifySignature(args.verifySignature);
     if (!args.selfTestTables.empty()) return selfTestTables(args.selfTestTables);
@@ -383,9 +370,6 @@ int launcherMain(Instance instance, const Args& args) {
 
     AppOptions options;
     options.clientId = clientIdFromSettings();
-    options.offline = offlineRequested;
-    if (const char* name = std::getenv("FALCON_OFFLINE_NAME"); name != nullptr && *name != '\0') options.offlineName = name;
-    if (!args.offlineName.empty()) options.offlineName = args.offlineName;
     options.mock = args.mock || args.selfTestSignIn;
     options.mockState = args.selfTestSignIn ? std::string("signin") : args.mockState;  // (the self-test needs no account and no setup)
 
@@ -414,7 +398,7 @@ int launcherMain(Instance instance, const Args& args) {
     hooks.cancelSignIn = [&hostPointer] {
         if (hostPointer != nullptr) hostPointer->cancelSignIn();
     };
-    App app(*http, options, hooks, embeddedResource(L"FALCON_CLIENT_LICENSED"), embeddedResource(L"FALCON_CLIENT_OFFLINE"));
+    App app(*http, options, hooks, embeddedResource(L"FALCON_CLIENT_LICENSED"));
     appPointer = &app;
 
     WebHostOptions hostOptions;
